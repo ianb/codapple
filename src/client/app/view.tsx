@@ -599,10 +599,11 @@ function TopBar({ m, d }: { m: Model; d: D }): JSX.Element {
       ) : (
         <span class="history-state">
           <span class="badge">history</span>
-          <span class="when">{pastCommit(m)?.subject ?? m.past.sha.slice(0, 7)}</span>
+          {/* Before the commit's text, which changes length as you step: the button stays put. */}
           <button class="back-to-now" title="Back to now (Esc)" onClick={() => d({ type: "historyAt", sha: null })}>
             Back to now
           </button>
+          <span class="when">{pastCommit(m)?.subject ?? m.past.sha.slice(0, 7)}</span>
         </span>
       )}
       {m.toast !== null && (

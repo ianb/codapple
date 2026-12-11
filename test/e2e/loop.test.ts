@@ -120,6 +120,33 @@ test("the page's state can be asked for, and survives a reload", async () => {
   assert.deepEqual(toolAfter, { mode: "paint", layer: "mountains", erase: false });
 });
 
+test("history: stepping through commits moves nothing but the picture", async () => {
+  const page = opened.page;
+  const boxes = async (): Promise<string> =>
+    page.evaluate(() =>
+      [".scrubber", ".back-to-now", ".scrubber button[title^='Older']", ".scrubber input"]
+        .map((q) => {
+          const r = document.querySelector(q)!.getBoundingClientRect();
+          return `${q}: ${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)}`;
+        })
+        .join("; "),
+    );
+  await drive(page, [{ clickOn: "button.history-enter" }]);
+  const count = await page.evaluate(() => (window as unknown as { codapple: { model: () => { work: { history: unknown[] } } } }).codapple.model().work.history.length);
+  assert.ok(count >= 3, `${count} commits`);
+  const first = await boxes();
+  const subjects = new Set<string>();
+  for (let i = 1; i < count; i++) {
+    await drive(page, [{ clickOn: ".scrubber button[title^='Older']" }]);
+    subjects.add(await page.locator(".scrubber .subject").innerText());
+    assert.equal(await boxes(), first, `after ${i} steps`);
+  }
+  assert.ok(subjects.size >= 2, "the commits' texts differ, so a reflow would show");
+  await drive(page, [{ clickOn: ".back-to-now" }]);
+  await page.waitForSelector(".scrubber", { state: "detached", timeout: 5000 });
+  assert.equal(await page.evaluate(() => (window as unknown as { codapple: { model: () => { past: unknown } } }).codapple.model().past), null);
+});
+
 test("talk, point and paint: the recording is transcribed, the point set among the words, the stroke a span", { skip: !existsSync("/usr/bin/say") && "needs macOS say" }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "codapple-voice-"));
   const aiff = join(dir, "speech.aiff");
