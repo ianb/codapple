@@ -462,3 +462,18 @@ test("history: a late answer for a commit stepped past is dropped; the canvas do
   const c = fold(b.m, [ptr("down", 10, 10, 0), ptr("move", 50, 50, 10), ptr("up", 50, 50, 20)]);
   assert.deepEqual(c.m.composer.marks, []);
 });
+
+test("Enter sends the message from outside the text box; not in history, not with a modifier", () => {
+  const a = fold(plain(), [ptr("down", 1, 1, 0), ptr("up", 1, 1, 1), key("Enter")]);
+  assert.deepEqual(http(a.fx).map((e) => e.path), ["/api/message"]);
+  const b = fold(plain(), [ptr("down", 1, 1, 0), ptr("up", 1, 1, 1), { type: "key", key: "Enter", meta: false, shift: true }]);
+  assert.deepEqual(http(b.fx), []);
+  assert.deepEqual(http(fold(plain(), [key("Enter")]).fx), []); // nothing to send
+});
+
+test("hovering a mark (on the canvas or as a chip) is one state", () => {
+  const a = fold(plain(), [{ type: "hoverMark", mark: "k1" }]);
+  assert.equal(a.m.hoverMark, "k1");
+  assert.equal(fold(a.m, [{ type: "hoverMark", mark: "k1" }]).m, a.m);
+  assert.equal(fold(a.m, [{ type: "hoverMark", mark: null }]).m.hoverMark, null);
+});

@@ -89,6 +89,8 @@ export type Model = {
   focus: string | null;
   /** A commit being looked at instead of now (see Past). */
   past: Past | null;
+  /** The mark under the pointer, on the canvas or as a chip: both light up, and the canvas shows the words around it. */
+  hoverMark: string | null;
   /** A label being written at a point; done, it is a label mark in the message. */
   labelDraft: { at: Vec2; text: string } | null;
   toast: string | null;
@@ -147,6 +149,7 @@ export type Msg =
   /** `at`, when given, names the draft meant: a blur that comes after a click opened another draft does not commit the new one. */
   | { type: "labelCommit"; at?: Vec2 }
   | { type: "labelCancel" }
+  | { type: "hoverMark"; mark: string | null }
   | { type: "historyAt"; sha: string | null }
   /** One commit older (+1) or newer (-1); from now, older steps into history. Newer than the newest stays: back to now is its own act. */
   | { type: "historyStep"; delta: 1 | -1 }
@@ -191,6 +194,7 @@ export function initModel(flags: Flags): Model {
     sketchRun: null,
     focus: null,
     past: null,
+    hoverMark: null,
     labelDraft: null,
     toast: null,
     pending: {},

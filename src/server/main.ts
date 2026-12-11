@@ -421,8 +421,10 @@ export async function serve(opts: ServeOptions): Promise<Served> {
       for (const c of clients) c.end();
       await agent.stop();
       await client.dispose();
-      await new Promise<void>((done) => server.close(() => done()));
+      // Close the open connections first: a page's event stream stays open, and server.close() waits for them all.
+      const closed = new Promise<void>((done) => server.close(() => done()));
       server.closeAllConnections();
+      await closed;
     },
   };
 }
@@ -462,6 +464,8 @@ export async function serveCommand(argv: string[]): Promise<void> {
   const served = await serve({ work, port: Number(v.port ?? 5310), agent: agentName, dev: v.dev === true });
   console.log(`codapple: ${served.url}  (work ${work}, agent ${agentName})`);
   const stop = (): void => {
+    // A restart must not hang on anything still open: exit within a few seconds regardless.
+    setTimeout(() => process.exit(0), 3000).unref();
     void served.close().then(() => process.exit(0));
   };
   process.once("SIGINT", stop);

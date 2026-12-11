@@ -283,6 +283,8 @@ export function update(m: Model, msg: Msg): Result {
       return msg.type === "voiceCancel" ? [next, [{ type: "voice", action: "cancel" }]] : [{ ...next, toast: `voice: ${msg.message}` }, [{ type: "later", ms: 6000, msg: { type: "toast", text: null } }]];
     }
 
+    case "hoverMark":
+      return m.hoverMark === msg.mark ? [m, []] : [{ ...m, hoverMark: msg.mark }, []];
     case "labelText":
       return m.labelDraft === null ? [m, []] : [{ ...m, labelDraft: { ...m.labelDraft, text: msg.text } }, []];
     case "labelCancel":
@@ -312,6 +314,8 @@ export function update(m: Model, msg: Msg): Result {
         if (m.past !== null) return [{ ...m, past: null }, []];
         return [m, []];
       }
+      // Enter sends the message from anywhere but a text field (those handle their own Enter).
+      if (msg.key === "Enter" && !msg.meta && !msg.shift && m.past === null) return update(m, { type: "send" });
       if (msg.key === "ArrowLeft") return update(m, { type: "historyStep", delta: 1 });
       if (msg.key === "ArrowRight" && m.past !== null) return update(m, { type: "historyStep", delta: -1 });
       if (msg.meta && msg.key.toLowerCase() === "z") return update(m, { type: msg.shift ? "redo" : "undo" });

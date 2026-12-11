@@ -9,6 +9,7 @@ import type { LayerDef } from "../../shared/kinds.js";
 import type { Stroke } from "../../shared/work.js";
 import type { Dispatch } from "../tea.js";
 import type { Model, Msg, Past, Segment, Tool } from "./model.js";
+import { composerParts } from "./model.js";
 import type { Commit } from "../../shared/protocol.js";
 import { SketchHost } from "./sketch-host.js";
 
@@ -67,10 +68,12 @@ function shapeEl(shape: Shape, color: string, label: string, key: string, scale:
   const w = 3 / scale;
   const badge = (at: Vec2): JSX.Element => (
     <g transform={`translate(${at[0]},${at[1]})`}>
-      <circle r={r} fill={color} stroke="white" stroke-width={w / 2} />
-      <text text-anchor="middle" dominant-baseline="central" font-size={11 / scale} fill="white" font-weight="700">
-        {label}
-      </text>
+      <g class="badge">
+        <circle r={r} fill={color} stroke="white" stroke-width={w / 2} />
+        <text text-anchor="middle" dominant-baseline="central" font-size={11 / scale} fill="white" font-weight="700">
+          {label}
+        </text>
+      </g>
     </g>
   );
   switch (shape.kind) {
@@ -139,7 +142,47 @@ function shapeEl(shape: Shape, color: string, label: string, key: string, scale:
   }
 }
 
-function Stage({ m, d, shownMarks }: { m: Model; d: D; shownMarks: { mark: Mark; n: number; color: string }[] }): JSX.Element {
+/** A mark as the canvas shows it: its number, color, whose message, and the words around it there. */
+type Shown = { mark: Mark; n: number; color: string; who: string; context: { before: string; after: string } };
+
+/** The words just before and after a mark in its message, for the canvas's hover note. */
+function markContext(parts: readonly Part[], id: string): { before: string; after: string } {
+  const at = parts.findIndex((p) => "mark" in p && p.mark === id);
+  const words = (ps: readonly Part[]): string => ps.map((p) => ("text" in p ? p.text : "mark" in p ? " ● " : "")).join("").replace(/\s+/g, " ").trim();
+  const before = words(parts.slice(0, Math.max(0, at)));
+  const after = words(parts.slice(at + 1));
+  const cut = 70;
+  return {
+    before: before.length > cut ? `…${before.slice(before.length - cut).replace(/^\S*\s/, "")}` : before,
+    after: after.length > cut ? `${after.slice(0, cut).replace(/\s\S*$/, "")}…` : after,
+  };
+}
+
+/** Where a mark's number sits: its point, or where its shape begins. */
+function anchorOf(shape: Shape): Vec2 {
+  switch (shape.kind) {
+    case "point":
+    case "label":
+      return shape.at;
+    case "arrow":
+      return shape.from;
+    default:
+      return shape.points[0]!;
+  }
+}
+
+/** Beside a hovered mark: whose it is and the words around it, so a number on the canvas reads as part of what was said. */
+function MarkTip({ s, m }: { s: Shown; m: Model }): JSX.Element {
+  const [x, y] = anchorOf(s.mark.shape);
+  return (
+    <div class="mark-tip" style={{ left: `${m.view.x + x * m.view.scale + 16}px`, top: `${m.view.y + y * m.view.scale - 12}px` }}>
+      <span class="who" style={{ color: s.color }}>{s.who}</span> {s.context.before}{" "}
+      <span class="n" style={{ background: s.color }}>{s.n}</span> {s.context.after}
+    </div>
+  );
+}
+
+function Stage({ m, d, shownMarks }: { m: Model; d: D; shownMarks: Shown[] }): JSX.Element {
   const info = m.work!.info;
   const kind = m.kind!;
   const ref = useRef<HTMLDivElement>(null);
@@ -184,6 +227,7 @@ function Stage({ m, d, shownMarks }: { m: Model; d: D; shownMarks: { mark: Mark;
     ...shownMarks.flatMap(({ mark }) => (mark.shape.kind === "paint" && mark.shape.layer === layer ? [{ id: mark.id, size: mark.shape.size, points: mark.shape.points, ...(mark.shape.erase === true ? { erase: true } : {}) }] : [])),
     ...(g?.kind === "paint" && g.layer === layer ? [g.stroke] : []),
   ];
+  const hot = m.hoverMark === null ? undefined : shownMarks.find((s) => s.mark.id === m.hoverMark);
   const cursor = tool.mode === "pan" || g?.kind === "pan" ? "grab" : tool.mode === "label" ? "text" : "crosshair";
   return (
     <div class={`stage ${past !== null ? "past" : ""}`} ref={ref} style={{ cursor: past !== null ? "default" : cursor }} onPointerDown={pointer("down")} onPointerMove={pointer("move")} onPointerUp={pointer("up")} onPointerLeave={() => d({ type: "pointer", phase: "leave", x: 0, y: 0, t: now() })}>
@@ -196,7 +240,13 @@ function Stage({ m, d, shownMarks }: { m: Model; d: D; shownMarks: { mark: Mark;
               <LayerPaint key={layer.id} layer={layer} strokes={strokes(layer.id)} width={info.width} height={info.height} />
             ))}
           </g>
-          <g class="marks">{shownMarks.map(({ mark, n, color }) => shapeEl(mark.shape, color, String(n), mark.id, scale))}</g>
+          <g class={`marks ${hot !== undefined ? "has-hot" : ""}`}>
+            {shownMarks.map(({ mark, n, color }) => (
+              <g key={mark.id} class={`mark ${hot?.mark.id === mark.id ? "hot" : ""}`} onMouseEnter={() => d({ type: "hoverMark", mark: mark.id })} onMouseLeave={() => d({ type: "hoverMark", mark: null })}>
+                {shapeEl(mark.shape, color, String(n), mark.id, scale)}
+              </g>
+            ))}
+          </g>
           {g?.kind === "mark" && g.points.length > 0 && <g class="gesture">{gestureEl(g.shape, g.points, scale)}</g>}
           {m.hover !== null && tool.mode === "paint" && g?.kind !== "pan" && (
             <circle class="brush" cx={m.hover[0]} cy={m.hover[1]} r={brush / 2} fill="none" stroke={tool.erase ? "#c92a2a" : "#212529"} stroke-width={1 / scale} stroke-dasharray={tool.erase ? `${4 / scale} ${3 / scale}` : undefined} />
@@ -221,6 +271,7 @@ function Stage({ m, d, shownMarks }: { m: Model; d: D; shownMarks: { mark: Mark;
           />
         )}
       </div>
+      {hot !== undefined && <MarkTip s={hot} m={m} />}
       {past !== null && <Scrubber m={m} past={past} d={d} />}
       {past === null && m.work!.sketch.error !== undefined && (
         <details class="sketch-error">
@@ -242,12 +293,25 @@ function gestureEl(shape: Tool extends infer T ? (T extends { mode: "mark"; shap
 
 // --- toolbar ------------------------------------------------------------------
 
-const MARK_TOOLS = [
-  { shape: "point", label: "Point", icon: "•" },
-  { shape: "path", label: "Path", icon: "〰" },
-  { shape: "area", label: "Area", icon: "◌" },
-  { shape: "arrow", label: "Arrow", icon: "→" },
-] as const;
+/** Small line icons, drawn so they match each other (text arrows vary by font). */
+function Icon({ name }: { name: "undo" | "redo" | "fit" }): JSX.Element {
+  const line = { fill: "none", stroke: "currentColor", "stroke-width": 1.7, "stroke-linecap": "round", "stroke-linejoin": "round" } as const;
+  const body =
+    name === "fit" ? (
+      <path d="M2.5 6V3.5a1 1 0 0 1 1-1H6M10 2.5h2.5a1 1 0 0 1 1 1V6M13.5 10v2.5a1 1 0 0 1-1 1H10M6 13.5H3.5a1 1 0 0 1-1-1V10" {...line} />
+    ) : (
+      // A short hook: back (or on) along a curve, with a small head.
+      <g transform={name === "redo" ? "translate(16 0) scale(-1 1)" : undefined}>
+        <path d="M3.5 6.5h6a3.5 3.5 0 0 1 0 7H7" {...line} />
+        <path d="M6 4L3.5 6.5L6 9" {...line} />
+      </g>
+    );
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+      {body}
+    </svg>
+  );
+}
 
 function same(a: Tool, b: Tool): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
@@ -264,8 +328,13 @@ function Toolbar({ m, d }: { m: Model; d: D }): JSX.Element {
   const layer = t.mode === "paint" ? kind.layers.find((l) => l.id === t.layer) : undefined;
   return (
     <div class="toolbar">
+      {/* One set of tools: each puts a mark in the message being written. */}
       <div class="group">
-        <div class="group-title">Paint</div>
+        <div class="group-title">Mark your message</div>
+        <div class="row">
+          {btn({ mode: "mark", shape: "point" }, <><span class="glyph">•</span>Point</>, "Point at a place", "half")}
+          {btn({ mode: "mark", shape: "arrow" }, <><span class="glyph">→</span>Arrow</>, "Drag an arrow: from here to there", "half")}
+        </div>
         {kind.layers.map((l) =>
           btn(
             { mode: "paint", layer: l.id, erase: t.mode === "paint" && t.erase },
@@ -273,10 +342,10 @@ function Toolbar({ m, d }: { m: Model; d: D }): JSX.Element {
               <span class="swatch" style={{ background: l.color }} />
               {l.label}
             </>,
-            `Paint ${l.label.toLowerCase()}`,
+            `Paint ${l.label.toLowerCase()}: rough strokes, as many as you like`,
           ),
         )}
-        {/* Always there, so the sidebar does not move; they act on the paint tool, and are dimmed without one. */}
+        {/* Always there, so the sidebar does not move; they act on a brush, and are dimmed without one. */}
         <label class={`check ${t.mode === "paint" ? "" : "off"}`}>
           <input type="checkbox" disabled={t.mode !== "paint"} checked={t.mode === "paint" && t.erase} onChange={(e) => t.mode === "paint" && d({ type: "tool", tool: { ...t, erase: e.currentTarget.checked } })} /> erase
         </label>
@@ -284,23 +353,19 @@ function Toolbar({ m, d }: { m: Model; d: D }): JSX.Element {
           size
           <input type="range" min={2} max={160} disabled={t.mode !== "paint"} value={t.mode === "paint" ? (m.sizes[t.layer] ?? layer?.size ?? 20) : 20} onInput={(e) => t.mode === "paint" && d({ type: "size", layer: t.layer, size: Number(e.currentTarget.value) })} />
         </label>
-        {btn({ mode: "label" }, "A  Label", "Place a name on the picture")}
+        {btn({ mode: "label" }, <><span class="glyph">A</span>Label</>, "Name a place")}
       </div>
       <div class="group">
-        <div class="group-title">Point at</div>
-        <div class="row">{MARK_TOOLS.map((k) => btn({ mode: "mark", shape: k.shape }, k.icon, `${k.label}: a mark in your message`, "icon"))}</div>
-      </div>
-      <div class="group">
-        {btn({ mode: "pan" }, "✋ Pan", "Pan (or scroll; pinch or ⌘-scroll to zoom)")}
+        {btn({ mode: "pan" }, <><span class="glyph">✋</span>Pan</>, "Pan (or scroll; pinch or ⌘-scroll to zoom)")}
         <div class="row">
-          <button class="tool icon" title="Undo the last stroke or mark in your message (⌘Z)" disabled={m.composer.marks.length === 0} onClick={() => d({ type: "undo" })}>
-            ↶
+          <button class="tool icon" title="Undo the last mark in your message (⌘Z)" disabled={m.composer.marks.length === 0} onClick={() => d({ type: "undo" })}>
+            <Icon name="undo" />
           </button>
           <button class="tool icon" title="Redo (⇧⌘Z)" disabled={m.redo.at(-1)?.after !== m.composer} onClick={() => d({ type: "redo" })}>
-            ↷
+            <Icon name="redo" />
           </button>
-          <button class="tool icon" title="Reset view" onClick={() => d({ type: "viewReset" })}>
-            ⌂
+          <button class="tool icon" title="Fit the picture to the window" onClick={() => d({ type: "viewReset" })}>
+            <Icon name="fit" />
           </button>
         </div>
       </div>
@@ -329,7 +394,7 @@ const STATE_LABEL: Record<Thread["state"], string> = {
   resolved: "resolved",
 };
 
-function MessageView({ msg, focus, d, numbers }: { msg: MessageEntry; focus: boolean; d: D; numbers: ReadonlyMap<string, number> }): JSX.Element {
+function MessageView({ msg, focus, d, numbers, hover }: { msg: MessageEntry; focus: boolean; d: D; numbers: ReadonlyMap<string, number>; hover: string | null }): JSX.Element {
   return (
     <div class={`message by-${msg.by}`} data-message={msg.id}>
       <div class="who">
@@ -342,7 +407,7 @@ function MessageView({ msg, focus, d, numbers }: { msg: MessageEntry; focus: boo
           if ("mark" in p) {
             const mark = msg.marks.find((k) => k.id === p.mark);
             return (
-              <span key={i} class={`chip ${focus ? "lit" : ""}`} title={mark?.shape.kind} onClick={() => d({ type: "focus", thread: msg.thread })}>
+              <span key={i} class={`chip ${focus ? "lit" : ""} ${hover === p.mark ? "hot" : ""}`} title={mark?.shape.kind} onClick={() => d({ type: "focus", thread: msg.thread })} onMouseEnter={() => d({ type: "hoverMark", mark: p.mark })} onMouseLeave={() => d({ type: "hoverMark", mark: null })}>
                 {numbers.get(p.mark)} {chipName(mark?.shape)}
               </span>
             );
@@ -362,7 +427,8 @@ function MessageView({ msg, focus, d, numbers }: { msg: MessageEntry; focus: boo
 
 function ThreadView({ t, focused, d, m }: { t: Thread; focused: boolean; d: D; m: Model }): JSX.Element {
   const numbers = markNumbers(t.messages);
-  const items = [...t.messages.map((m) => ({ at: m.at, el: <MessageView key={m.id} msg={m} focus={focused} d={d} numbers={numbers} /> }))];
+  const hover = m.hoverMark;
+  const items = [...t.messages.map((msg) => ({ at: msg.at, el: <MessageView key={msg.id} msg={msg} focus={focused} d={d} numbers={numbers} hover={hover} /> }))];
   for (const s of t.states) {
     if (s.note !== undefined) items.push({ at: s.at, el: <div key={`${s.at}-${s.action}`} class="state-note">{s.by === "agent" ? "agent" : "you"} · {s.action}: {s.note}</div> });
   }
@@ -455,7 +521,7 @@ function Composer({ m, d }: { m: Model; d: D }): JSX.Element {
               /{numbers.get(s.end)}
             </span>
           ) : (
-            <span key={`${c.gen}-${i}`} class="chip lit" data-chip={s.mark}>
+            <span key={`${c.gen}-${i}`} class={`chip lit ${m.hoverMark === s.mark ? "hot" : ""}`} data-chip={s.mark} onMouseEnter={() => d({ type: "hoverMark", mark: s.mark })} onMouseLeave={() => d({ type: "hoverMark", mark: null })}>
               {numbers.get(s.mark)} {chipName(c.marks.find((k) => k.id === s.mark)?.shape)}
               <button class="x" title="remove" onClick={() => d({ type: "composeRemoveMark", mark: s.mark })}>
                 ×
@@ -494,11 +560,11 @@ function Composer({ m, d }: { m: Model; d: D }): JSX.Element {
   );
 }
 
-function ChatView({ t, d }: { t: Thread | undefined; d: D }): JSX.Element {
+function ChatView({ t, d, hover }: { t: Thread | undefined; d: D; hover: string | null }): JSX.Element {
   if (t === undefined) return <div class="empty">Talk with the agent about anything: the whole picture, the style, what to try next. Marks work here too.</div>;
   const chatNumbers = markNumbers(t.messages);
   const items = [
-    ...t.messages.map((m) => ({ at: m.at, el: <MessageView key={m.id} msg={m} focus={true} d={d} numbers={chatNumbers} /> })),
+    ...t.messages.map((m) => ({ at: m.at, el: <MessageView key={m.id} msg={m} focus={true} d={d} numbers={chatNumbers} hover={hover} /> })),
     ...t.states.filter((s) => s.note !== undefined).map((s) => ({ at: s.at, el: <div key={`${s.at}-${s.action}`} class="state-note">{s.by === "agent" ? "agent" : "you"} · {s.action}: {s.note}</div> })),
   ].sort((a, b) => a.at.localeCompare(b.at));
   return (
@@ -536,7 +602,7 @@ function Conversation({ m, d, entries }: { m: Model; d: D; entries: readonly Ent
       </div>
       <div class="threads">
         {m.panel === "chat" ? (
-          <ChatView t={chat} d={d} />
+          <ChatView t={chat} d={d} hover={m.hoverMark} />
         ) : (
           <>
             {all.length === 0 && <div class="empty">Say what you want to make. Paint rough shapes, then talk or type, pointing as you go.</div>}
@@ -627,20 +693,23 @@ export function view(m: Model, d: D): JSX.Element {
   if (m.work === null || m.kind === null) return <div class="loading">connecting… ({m.connection})</div>;
   const entries = m.past?.entries ?? m.work.entries;
   // Marks on the canvas: the composer's, and the focused thread's.
-  const shown: { mark: Mark; n: number; color: string }[] = [];
+  const shown: Shown[] = [];
   // Numbers run across a thread, and a reply's marks go on from its thread's.
   const focused = m.focus === null ? undefined : foldThreads(entries).get(m.focus);
   const threadNumbers = markNumbers(focused?.messages ?? []);
   const replying = m.composer.thread !== null && m.composer.thread === m.focus;
   const composerNumbers = composerMarkNumbers(m, replying ? threadNumbers.size : 0);
-  for (const k of m.composer.marks) shown.push({ mark: k, n: composerNumbers.get(k.id) ?? 0, color: MARK_COLOR });
+  const draftParts = composerParts(m.composer);
+  for (const k of m.composer.marks) shown.push({ mark: k, n: composerNumbers.get(k.id) ?? 0, color: MARK_COLOR, who: "your message", context: markContext(draftParts, k.id) });
   for (const msg of focused?.messages ?? []) {
-    for (const k of msg.marks) shown.push({ mark: k, n: threadNumbers.get(k.id) ?? 0, color: msg.by === "agent" ? AGENT_MARK_COLOR : MARK_COLOR });
+    for (const k of msg.marks) shown.push({ mark: k, n: threadNumbers.get(k.id) ?? 0, color: msg.by === "agent" ? AGENT_MARK_COLOR : MARK_COLOR, who: msg.by === "agent" ? "agent" : "you", context: markContext(msg.parts, k.id) });
   }
   return (
     <div class={`app ${m.past !== null ? "in-past" : ""}`} tabIndex={-1} onKeyDown={(e) => {
       const target = e.target as HTMLElement;
       if (target.isContentEditable || target.tagName === "INPUT" || target.tagName === "SELECT") return;
+      // Enter sends the message; on a focused button it must not also press it.
+      if (e.key === "Enter" && target.tagName === "BUTTON") e.preventDefault();
       d({ type: "key", key: e.key, meta: e.metaKey || e.ctrlKey, shift: e.shiftKey });
     }}>
       <TopBar m={m} d={d} />

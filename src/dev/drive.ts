@@ -10,6 +10,8 @@ export type Step =
   /** A drag through the points; with `ms`, spread over that long (a stroke painted while talking). */
   | { drag: Vec2[]; ms?: number }
   | { click: Vec2 }
+  /** Move the mouse to a work point without pressing (hover a mark). */
+  | { hover: Vec2 }
   | { clickOn: string }
   | { type: string }
   | { key: string }
@@ -47,6 +49,9 @@ export async function drive(page: Page, steps: readonly Step[], onShot: (name: s
         if (pause > 0) await page.waitForTimeout(pause);
       }
       await page.mouse.up();
+    } else if ("hover" in step) {
+      const [x, y] = await screenPoint(page, step.hover);
+      await page.mouse.move(x, y, { steps: 3 });
     } else if ("click" in step) {
       const [x, y] = await screenPoint(page, step.click);
       await page.mouse.click(x, y);

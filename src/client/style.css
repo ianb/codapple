@@ -133,3 +133,18 @@ button { font: inherit; color: inherit; }
 .resting { display: contents; }
 .resting > .toolbar { opacity: 0.35; pointer-events: none; }
 .toolbar-wrap { display: contents; }
+
+/* Tools: one column, text beside a fixed-width glyph so labels line up. */
+.tool .glyph { display: inline-block; width: 14px; text-align: center; }
+.tool.half { flex: 1; }
+.tool.icon svg { display: block; }
+
+/* Marks and chips light up together; the canvas notes the words around a hovered mark. */
+.marks .mark { cursor: default; }
+.marks.has-hot .mark:not(.hot) { opacity: 0.35; }
+.mark .badge { transition: transform 0.12s; transform-box: fill-box; transform-origin: center; }
+.mark.hot .badge { transform: scale(1.4); }
+.chip.hot { outline: 2px solid currentColor; outline-offset: 1px; }
+.mark-tip { position: absolute; z-index: 5; pointer-events: none; max-width: 300px; padding: 6px 9px; background: white; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 3px 12px rgb(0 0 0 / 18%); font-size: 13px; line-height: 1.4; }
+.mark-tip .who { font-weight: 700; }
+.mark-tip .n { display: inline-block; min-width: 16px; padding: 0 4px; border-radius: 8px; color: white; font-size: 11px; font-weight: 700; text-align: center; }
