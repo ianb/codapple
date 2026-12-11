@@ -56,11 +56,44 @@ export function headCommit(dir: string): string | null {
   }
 }
 
-/** Commit everything in the work; returns the new HEAD (the old one when nothing changed). */
-export function commitAll(dir: string, message: string): string | null {
-  git(dir, ["add", "-A"]);
-  if (git(dir, ["diff", "--cached", "--name-only"]) !== "") git(dir, ["commit", "-q", "-m", message]);
-  return headCommit(dir);
+/** The person's files: the paint and what is made from it. The agent's commits leave them out; paint commits hold only them. */
+export const PERSON_PATHS = ["paint", "paint-tea.ts", "work.json"];
+
+/**
+ * Commit some of the work's files (pathspecs; default all) and the journal;
+ * returns the new HEAD (the old one when nothing changed). A paint save and
+ * an agent's done can meet on git's index lock: wait and try again.
+ */
+export function commitPaths(dir: string, message: string, paths: readonly string[] = ["."]): string | null {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      git(dir, ["add", "-A", "--", ...paths, JOURNAL_FILE]);
+      if (git(dir, ["diff", "--cached", "--name-only"]) !== "") git(dir, ["commit", "-q", "-m", message]);
+      return headCommit(dir);
+    } catch (e) {
+      if (attempt >= 20 || !String(e).includes("index.lock")) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    }
+  }
+}
+
+/** The agent's work: everything but the person's files. */
+export const AGENT_PATHS = [".", ...PERSON_PATHS.map((p) => `:!${p}`)];
+
+/**
+ * The journal as of a commit. Each entry carries the HEAD it was written
+ * under, so the journal then is the current one up to the last entry that
+ * names that commit (or one of its ancestors, when none names it).
+ */
+export function journalAt(dir: string, sha: string): Entry[] {
+  const entries = readJournal(dir);
+  const full = git(dir, ["rev-parse", sha]);
+  const known = new Set(git(dir, ["rev-list", full]).split("\n"));
+  let end = 0;
+  entries.forEach((e, i) => {
+    if (e.commit !== null && e.commit !== undefined && known.has(e.commit)) end = i + 1;
+  });
+  return entries.slice(0, end);
 }
 
 export type Commit = { sha: string; at: string; subject: string };
@@ -151,7 +184,7 @@ export function initWork(dir: string, info: WorkInfo): string {
   writePaint(root, EMPTY_PAINT);
   copyFileSync(join(KINDS_DIR, kind.id, "starter-tea.ts"), join(root, SKETCH_FILE));
   if (!existsSync(join(root, ".git"))) git(root, ["init", "-q", "-b", "main"]);
-  const commit = commitAll(root, `init: ${kind.title.toLowerCase()}, "${info.title}"`);
+  const commit = commitPaths(root, `init: ${kind.title.toLowerCase()}, "${info.title}"`);
   if (info.intention.trim() !== "") {
     appendEntry(root, { type: "message", id: newId("m"), thread: newId("t"), by: "person", parts: [{ text: info.intention }], marks: [] }, { commit });
   }

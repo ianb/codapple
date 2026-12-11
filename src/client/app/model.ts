@@ -27,6 +27,8 @@ export type Recording = {
   state: "recording" | "transcribing";
   /** How long it ran, set when it stops; the live-text fallback spreads its words over this. */
   durationMs?: number;
+  /** The tool before talking began: a click while talking points, then this tool comes back. */
+  toolBefore?: Tool;
 };
 
 export type Composer = {
@@ -37,6 +39,8 @@ export type Composer = {
   recording: Recording | null;
   /** The live transcript the high-quality one replaced, kept with the message. */
   speech: { live: string; stt: string; audio?: string } | null;
+  /** Where the caret is: a text segment and a character offset in it; a new mark goes there. null: at the end. */
+  caret: { index: number; offset: number } | null;
   /** Bumped when the composer is emptied or refilled, so the editable spans are made afresh (they keep their own DOM text while focused). */
   gen: number;
 };
@@ -45,6 +49,7 @@ export type Composer = {
 export type Gesture =
   | { kind: "paint"; stroke: Stroke; layer: string }
   | { kind: "mark"; shape: MarkShape; points: Vec2[]; t: number }
+  /** `from` is in screen pixels: a pan moves the view by the pointer's screen travel. */
   | { kind: "pan"; from: Vec2; view: View };
 
 export type Model = {
@@ -75,6 +80,10 @@ export type Model = {
   fitted: boolean;
   layersShown: { paint: number; render: boolean };
   composer: Composer;
+  /** The work this page's kept state belongs to (WorkSnapshot.id). */
+  workId: string | null;
+  /** What the sketch host last reported: the version it mounted, or why it failed. */
+  sketchRun: { version: string; ok: boolean; error?: string } | null;
   /** The side panel: the threads, or the general chat. */
   panel: "threads" | "chat";
   /** The thread whose marks are shown on the canvas and whose messages the panel shows. */
@@ -86,6 +95,8 @@ export type Model = {
   toast: string | null;
   /** Requests in flight, by id, and what to do with the answer. */
   pending: Record<string, PendingKind>;
+  /** Messages in flight, by request id: put back in the composer if the send fails. */
+  unsent: Record<string, Composer>;
 };
 
 export type PendingKind = "paint" | "message" | "transcribe" | "accept" | "at";
@@ -93,6 +104,7 @@ export type PendingKind = "paint" | "message" | "transcribe" | "accept" | "at";
 export type Msg =
   | { type: "server"; event: ServerEvent }
   | { type: "connection"; state: "live" | "lost" }
+  /** x, y are screen pixels from the stage's top left; update turns them into work units with the model's view. */
   | { type: "pointer"; phase: "down" | "move" | "up" | "leave"; x: number; y: number; t: number; button?: number; shift?: boolean }
   | { type: "wheel"; x: number; y: number; dy: number; zoom: boolean; dx: number }
   | { type: "tick"; t: number }
@@ -109,7 +121,10 @@ export type Msg =
   | { type: "send" }
   | { type: "focus"; thread: string | null }
   | { type: "panel"; panel: "threads" | "chat" }
-  | { type: "accept"; thread: string }
+  | { type: "composeCaret"; index: number; offset: number }
+  | { type: "sketchRun"; version: string; ok: boolean; error?: string }
+  /** accept a done thread; close any thread the person no longer wants. */
+  | { type: "accept"; thread: string; action?: "close" }
   | { type: "voiceStart"; t: number }
   /** The recorder really started (getUserMedia takes a moment): the audio's time zero, which marks are timed from. */
   | { type: "voiceStarted"; t: number }
@@ -118,7 +133,8 @@ export type Msg =
   | { type: "voiceCancel" }
   | { type: "voiceError"; message: string }
   | { type: "labelText"; text: string }
-  | { type: "labelCommit" }
+  /** `at`, when given, names the draft meant: a blur that comes after a click opened another draft does not commit the new one. */
+  | { type: "labelCommit"; at?: Vec2 }
   | { type: "labelCancel" }
   | { type: "labelEdit"; id: string }
   | { type: "labelDelete"; id: string }
@@ -139,7 +155,7 @@ export type Effect =
 
 export type Flags = { session: string };
 
-export const EMPTY_COMPOSER: Composer = { thread: null, segments: [{ text: "" }], marks: [], recording: null, speech: null, gen: 0 };
+export const EMPTY_COMPOSER: Composer = { thread: null, segments: [{ text: "" }], marks: [], recording: null, speech: null, caret: null, gen: 0 };
 
 export function initModel(flags: Flags): Model {
   return {
@@ -165,11 +181,14 @@ export function initModel(flags: Flags): Model {
     layersShown: { paint: 0.3, render: true },
     composer: EMPTY_COMPOSER,
     panel: "threads",
+    workId: null,
+    sketchRun: null,
     focus: null,
     past: null,
     labelDraft: null,
     toast: null,
     pending: {},
+    unsent: {},
   };
 }
 
@@ -180,5 +199,5 @@ export function composerParts(c: Composer): Part[] {
 
 /** The parts of the model a page keeps across a reload (the work itself comes again from the server). */
 export function persisted(m: Model): Partial<Model> {
-  return { seq: m.seq, tool: m.tool, sizes: m.sizes, view: m.view, fitted: m.fitted, layersShown: m.layersShown, composer: { ...m.composer, recording: null }, focus: m.focus, panel: m.panel, paint: m.paint, paintChangedAt: m.paintChangedAt };
+  return { seq: m.seq, tool: m.tool, sizes: m.sizes, view: m.view, fitted: m.fitted, layersShown: m.layersShown, composer: { ...m.composer, recording: null, marks: m.composer.marks.filter((k) => m.composer.segments.some((s) => "mark" in s && s.mark === k.id)) }, workId: m.workId, focus: m.focus, panel: m.panel, paint: m.paint, paintChangedAt: m.paintChangedAt };
 }

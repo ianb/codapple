@@ -63,7 +63,12 @@ export function startApp<Model, Msg, Effect>(spec: AppSpec<Model, Msg, Effect>):
         record("msg", next);
         const [m, effects] = spec.update(model, next);
         model = m;
-        spec.after?.(model);
+        try {
+          spec.after?.(model);
+        } catch (error) {
+          // Persistence failing (a full sessionStorage) must not drop this msg's effects.
+          record("error", { where: "after", message: String(error) });
+        }
         for (const e of effects) {
           record("effect", e);
           try {
@@ -80,8 +85,13 @@ export function startApp<Model, Msg, Effect>(spec: AppSpec<Model, Msg, Effect>):
   };
 
   // The log goes up in batches, and whatever is left when the page goes away.
+  // A beacon carries at most about 64 KB, so the rest goes in a keepalive fetch, which outlives the page too.
   window.addEventListener("pagehide", () => {
-    if (unsent.length > 0) navigator.sendBeacon("/api/client-log", new Blob([JSON.stringify(unsent)], { type: "application/json" }));
+    if (unsent.length === 0) return;
+    const body = JSON.stringify(unsent);
+    if (body.length > 60000 || !navigator.sendBeacon("/api/client-log", new Blob([body], { type: "application/json" }))) {
+      void fetch("/api/client-log", { method: "POST", headers: { "content-type": "application/json" }, body, keepalive: true });
+    }
     unsent = [];
   });
   setInterval(() => {

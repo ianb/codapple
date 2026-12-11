@@ -62,7 +62,7 @@ after(async () => {
 
 test("paint, point and type; the mock agent answers; the drawing updates", async () => {
   const page = opened.page;
-  const firstVersion = await page.evaluate(() => (window as unknown as { codapple: { model: () => { work: { sketch: { version: number } } } } }).codapple.model().work.sketch.version);
+  const firstVersion = await page.evaluate(() => (window as unknown as { codapple: { model: () => { work: { sketch: { version: string } } } } }).codapple.model().work.sketch.version);
   const steps: Step[] = [
     { drag: [[300, 300], [500, 260], [640, 420], [400, 580], [300, 300]] },
     { clickOn: tool({ mode: "mark", shape: "point" }) },
@@ -94,7 +94,7 @@ test("paint, point and type; the mock agent answers; the drawing updates", async
   assert.equal(message.marks?.length, 1);
 
   // The page rebuilt the sketch the agent changed.
-  await page.waitForFunction((v) => (window as unknown as { codapple: { model: () => { work: { sketch: { version: number } } } } }).codapple.model().work.sketch.version > v, firstVersion);
+  await page.waitForFunction((v) => (window as unknown as { codapple: { model: () => { work: { sketch: { version: string } } } } }).codapple.model().work.sketch.version !== v, firstVersion);
   assert.match(readFileSync(join(work, "sketch-tea.ts"), "utf8"), /MOCK_CAPTION/);
 });
 
@@ -105,7 +105,8 @@ test("accepting a done thread resolves it; a reply reopens it and the agent take
   await drive(page, [{ clickOn: ".thread" }, { clickOn: "[data-segment='0']" }, { type: "make it bigger" }, { key: "Enter" }]);
   await page.waitForFunction(() => document.querySelector(".thread .badge.done") !== null, undefined, { timeout: 20000 });
   const [t] = await threadStates(page);
-  assert.deepEqual(t?.messages.map((m) => m.by), ["person", "person"]);
+  // The agent's done notes are messages in the thread too.
+  assert.deepEqual(t?.messages.map((m) => m.by), ["person", "agent", "person", "agent"]);
 });
 
 test("the page's state can be asked for, and survives a reload", async () => {

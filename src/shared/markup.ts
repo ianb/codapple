@@ -76,8 +76,11 @@ export function formatShape(s: Shape): string {
   }
 }
 
-/** A message as markup text; long paths are shortened to their ends and length unless `full`. */
-export function formatMessage(m: Pick<MessageEntry, "parts" | "marks">, opts: { full?: boolean } = {}): string {
+/**
+ * A message as markup text; long paths are shortened to their ends and length unless `full`.
+ * With `numbers`, each mark is prefixed with the number its badge shows in renders: `[1]{point 380,600}`.
+ */
+export function formatMessage(m: Pick<MessageEntry, "parts" | "marks">, opts: { full?: boolean; numbers?: ReadonlyMap<string, number> } = {}): string {
   const marks = new Map(m.marks.map((k) => [k.id, k]));
   return m.parts
     .map((part) => {
@@ -85,6 +88,15 @@ export function formatMessage(m: Pick<MessageEntry, "parts" | "marks">, opts: { 
       if ("image" in part) return `{image ${part.image}}`;
       const mark = marks.get(part.mark);
       if (mark === undefined) return "{mark ?}";
+      const n = opts.numbers?.get(part.mark);
+      return `${n === undefined ? "" : `[${n}]`}${shapeText(mark, opts)}`;
+    })
+    .join("");
+}
+
+function shapeText(mark: Mark, opts: { full?: boolean }): string {
+  {
+    {
       const s = mark.shape;
       if (opts.full !== true && (s.kind === "path" || s.kind === "area") && s.points.length > 6) {
         const xs = s.points.map((q) => q[0]);
@@ -92,6 +104,6 @@ export function formatMessage(m: Pick<MessageEntry, "parts" | "marks">, opts: { 
         return `{${s.kind} of ${s.points.length} points, from ${p(s.points[0]!)} to ${p(s.points.at(-1)!)}, within ${r(Math.min(...xs))},${r(Math.min(...ys))}..${r(Math.max(...xs))},${r(Math.max(...ys))}}`;
       }
       return formatShape(s);
-    })
-    .join("");
+    }
+  }
 }

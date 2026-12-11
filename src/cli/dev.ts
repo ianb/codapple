@@ -60,10 +60,15 @@ function clientRecords(dir: string): ClientLogRecord[] {
 /** Fold a session's log: its init model, then its msgs, through update (effects are not run). */
 export function replay(records: readonly ClientLogRecord[], session: string, upto = Infinity): { model: Model; msgs: number } {
   const own = records.filter((r) => r.session === session && r.seq <= upto).sort((a, b) => a.seq - b.seq);
-  const init = own.find((r) => r.kind === "init");
-  let model: Model = init === undefined ? initModel({ session }) : (init.data as Model);
+  // Fold from the last init at or before upto (a replace writes a new one).
+  const at = own.findLastIndex((r) => r.kind === "init");
+  if (at < 0) throw new Error(`session ${session} has no init record${upto === Infinity ? "" : ` at or before ${upto}`}: the log was cut (rolled over?) or this is not a session id`);
+  let model: Model = own[at]!.data as Model;
   let msgs = 0;
-  for (const r of own) {
+  let last = own[at]!.seq;
+  for (const r of own.slice(at + 1)) {
+    if (r.seq !== last && r.seq !== last + 1) throw new Error(`session ${session}: the log skips from seq ${last} to ${r.seq} (records were lost), so a replay would be wrong`);
+    last = r.seq;
     if (r.kind !== "msg") continue;
     model = update(model, r.data as Msg)[0];
     msgs++;

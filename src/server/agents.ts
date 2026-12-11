@@ -14,8 +14,8 @@ import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Entry, Thread } from "../shared/journal.js";
-import { openThreads, plainText } from "../shared/journal.js";
-import { localDir, readJournal, SKETCH_FILE } from "../node/work.js";
+import { openThreads, plainText, threads } from "../shared/journal.js";
+import { appendEntry, localDir, readJournal, SKETCH_FILE } from "../node/work.js";
 import type { Logger } from "./log.js";
 
 export type AgentName = "external" | "mock" | "claude";
@@ -185,10 +185,12 @@ function claudeAgent(ctx: AgentContext): AgentAdapter {
   let stopped = false;
   const start = (all: readonly Entry[]): void => {
     if (child !== null || stopped || openThreads(all).length === 0) return;
+    const startedAt = new Date().toISOString();
     const session = existsSync(sessionFile) ? readFileSync(sessionFile, "utf8").trim() : "";
     const args = [
       "-p",
-      readFileSync(PROMPT, "utf8"),
+      // The standing instructions, then what is waiting now (a resumed session already knows the rest).
+      `${readFileSync(PROMPT, "utf8")}\n\nWaiting for you now:\n${openThreads(all).map((t) => `- ${t.id}: ${plainText(t.messages.at(-1)!).slice(0, 200)}`).join("\n")}\n`,
       "--output-format",
       "stream-json",
       "--verbose",
@@ -229,8 +231,15 @@ function claudeAgent(ctx: AgentContext): AgentAdapter {
       child = null;
       ctx.log.info("agent.claude-exit", { code });
       ctx.status(code === 0 ? { running: false } : { running: false, detail: `claude exited ${code}` });
-      // Threads opened while it ran wait for the next run.
-      if (code === 0) start(readJournal(ctx.dir));
+      // A thread it left working goes back to open, so it is not stuck.
+      for (const t of threads(readJournal(ctx.dir)).values()) {
+        if (t.state === "working") appendEntry(ctx.dir, { type: "state", thread: t.id, by: "agent", action: "release", to: "open", note: "the agent stopped before finishing" });
+      }
+      // Start again only for threads that changed since this run began: one it skipped would loop forever.
+      const all = readJournal(ctx.dir);
+      const changed = openThreads(all).filter((t) => t.updated > startedAt);
+      if (code === 0 && changed.length > 0) start(all);
+      else if (openThreads(all).length > 0) ctx.log.warn("agent.left-open", { threads: openThreads(all).map((t) => t.id) });
     });
   };
   return {

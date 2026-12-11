@@ -15,15 +15,13 @@ import { makeVoice } from "./voice.js";
 import type { Voice } from "./voice.js";
 
 const KEEP = "codapple:model";
-const SESSION = "codapple:session";
-
+/**
+ * A new session id for every page load: each load's log is its own run, from
+ * its init (the restored model) on, so a replay never mixes two loads, and a
+ * duplicated tab does not share ids.
+ */
 function sessionId(): string {
-  let id = sessionStorage.getItem(SESSION);
-  if (id === null) {
-    id = Math.random().toString(36).slice(2, 8);
-    sessionStorage.setItem(SESSION, id);
-  }
-  return id;
+  return Math.random().toString(36).slice(2, 8);
 }
 
 function restored(model: Model): Model {
@@ -36,6 +34,15 @@ function restored(model: Model): Model {
   } catch {
     return model;
   }
+}
+
+// Kept fields are written only when one of them changed: a pointer move changes none.
+let kept: Model | null = null;
+function keep(m: Model): void {
+  const fields = Object.keys(persisted(m)) as (keyof Model)[];
+  if (kept !== null && fields.every((f) => m[f] === kept![f])) return;
+  kept = m;
+  sessionStorage.setItem(KEEP, JSON.stringify(persisted(m)));
 }
 
 let voice: Voice | null = null;
@@ -83,14 +90,21 @@ function run(e: Effect, dispatch: Dispatch<Msg>, model: () => Model): void {
     }
     case "focusComposer":
       requestAnimationFrame(() => {
+        // At the model's caret, or the end of the last text.
+        const caret = model().composer.caret;
         const segs = document.querySelectorAll<HTMLElement>("[data-segment]");
-        const last = segs[segs.length - 1];
-        if (last === undefined) return;
-        last.focus();
-        // Caret at the end.
+        const target = (caret === null ? undefined : document.querySelector<HTMLElement>(`[data-segment="${caret.index}"]`)) ?? segs[segs.length - 1];
+        if (target === undefined) return;
+        target.focus();
         const range = document.createRange();
-        range.selectNodeContents(last);
-        range.collapse(false);
+        const node = target.firstChild;
+        if (caret !== null && node !== null && node.nodeType === Node.TEXT_NODE && Number(target.dataset["segment"]) === caret.index) {
+          range.setStart(node, Math.min(caret.offset, node.textContent?.length ?? 0));
+          range.collapse(true);
+        } else {
+          range.selectNodeContents(target);
+          range.collapse(false);
+        }
         const sel = getSelection();
         sel?.removeAllRanges();
         sel?.addRange(range);
@@ -110,7 +124,7 @@ const app = startApp<Model, Msg, Effect>({
   update,
   view,
   run,
-  after: (m) => sessionStorage.setItem(KEEP, JSON.stringify(persisted(m))),
+  after: keep,
 });
 
 function connect(): void {

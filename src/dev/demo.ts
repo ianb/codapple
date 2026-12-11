@@ -3,7 +3,7 @@
 // and a page has something to show. `codapple dev demo <dir>`.
 import type { Vec2 } from "../shared/journal.js";
 import type { Paint, Stroke } from "../shared/work.js";
-import { appendEntry, commitAll, initWork, newId, writePaint } from "../node/work.js";
+import { appendEntry, commitPaths, initWork, newId, writePaint } from "../node/work.js";
 
 function blob(id: string, cx: number, cy: number, rx: number, ry: number, size: number, turns = 2): Stroke {
   // A spiral filling an oval, as a brush would scrub a shape in.
@@ -34,7 +34,7 @@ export const DEMO_PAINT: Paint = {
 export function makeDemo(dir: string, intention: string): string {
   const root = initWork(dir, { kind: "map", title: "The Varrow Isles", intention, width: 1200, height: 860 });
   writePaint(root, DEMO_PAINT);
-  const commit = commitAll(root, "paint: the demo archipelago");
+  const commit = commitPaths(root, "paint: the demo archipelago");
   appendEntry(root, { type: "paint", by: "person", summary: "4 land strokes; 1 mountains stroke; 1 water stroke; 1 rivers stroke; 2 labels" }, { commit });
   appendEntry(root, {
     type: "message",

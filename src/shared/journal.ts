@@ -37,7 +37,7 @@ export type Speech = {
 export type State = "open" | "working" | "question" | "done" | "declined" | "resolved";
 
 /** A state change; `answer` (a reply to a question) and `reopen` (a reply after done) lead back to open. */
-export type Action = "claim" | "ask" | "answer" | "done" | "decline" | "accept" | "reopen";
+export type Action = "claim" | "ask" | "answer" | "done" | "decline" | "accept" | "reopen" | "release" | "close";
 
 type Base = { at: string; commit: string | null };
 
@@ -66,6 +66,10 @@ export type NewEntry = Unstamped<Entry>;
 
 /** Who may take each action, from which states, and where it leads. */
 export const TRANSITIONS: Readonly<Record<Action, { by: Who; from: readonly State[]; to: State }>> = {
+  // The agent stopped without finishing: the thread goes back to waiting for it.
+  release: { by: "agent", from: ["working"], to: "open" },
+  // The person closes a thread from any state, without waiting on the agent.
+  close: { by: "person", from: ["open", "working", "question", "done", "declined"], to: "resolved" },
   claim: { by: "agent", from: ["open"], to: "working" },
   ask: { by: "agent", from: ["open", "working"], to: "question" },
   answer: { by: "person", from: ["question"], to: "open" },
@@ -114,6 +118,13 @@ export function replyAction(state: State): Action | null {
   return null;
 }
 
+/** Each mark's number across a thread's messages (1, 2, …, in reading order), as chips and the canvas show it. */
+export function markNumbers(messages: readonly { parts: readonly Part[] }[], start = 0): Map<string, number> {
+  const n = new Map<string, number>();
+  for (const m of messages) for (const p of m.parts) if ("mark" in p && !n.has(p.mark)) n.set(p.mark, start + n.size + 1);
+  return n;
+}
+
 /** Fold the entries into threads, in the order they started. */
 export function threads(entries: readonly Entry[]): Map<string, Thread> {
   const out = new Map<string, Thread>();
@@ -121,7 +132,8 @@ export function threads(entries: readonly Entry[]): Map<string, Thread> {
     if (e.type === "message") {
       let t = out.get(e.thread);
       if (t === undefined) {
-        t = { id: e.thread, title: plainText(e).slice(0, 80), state: "open", messages: [], states: [], doneCommit: null, updated: e.at };
+        // A thread the agent starts (a remark, a suggestion) waits on the person, not on the agent.
+        t = { id: e.thread, title: plainText(e).slice(0, 80), state: e.by === "agent" ? "done" : "open", messages: [], states: [], doneCommit: null, updated: e.at };
         out.set(e.thread, t);
       }
       t.messages.push(e);

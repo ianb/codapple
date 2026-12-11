@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Entry } from "../src/shared/journal.js";
 import type { Effect, Model, Msg } from "../src/client/app/model.js";
-import { initModel } from "../src/client/app/model.js";
+import { composerParts, initModel } from "../src/client/app/model.js";
 import { update } from "../src/client/app/update.js";
 import type { ServerEvent, WorkSnapshot } from "../src/shared/protocol.js";
 
@@ -10,11 +10,12 @@ type Run = { m: Model; fx: Effect[] };
 
 function snapshot(): WorkSnapshot {
   return {
+    id: "work1",
     info: { kind: "map", title: "t", intention: "", width: 1200, height: 860 },
     paint: { layers: {}, labels: [] },
     entries: [],
     history: [],
-    sketch: { version: 1 },
+    sketch: { version: "abc123abc123" },
     agent: { adapter: "external", running: false },
   };
 }
@@ -33,6 +34,10 @@ function fold(m: Model, msgs: Msg[]): Run {
 function ready(): Model {
   return fold(initModel({ session: "s" }), [hello(), { type: "stageSize", width: 1000, height: 800 }]).m;
 }
+/** Ready, with the view at scale 1 and no offset, so pointer pixels are work units. */
+function plain(): Model {
+  return { ...ready(), fitted: false, view: { scale: 1, x: 0, y: 0 } };
+}
 const ptr = (phase: "down" | "move" | "up", x: number, y: number, t: number): Msg => ({ type: "pointer", phase, x, y, t });
 const http = (fx: Effect[]) => fx.filter((e): e is Extract<Effect, { type: "http" }> => e.type === "http");
 
@@ -47,7 +52,7 @@ test("hello loads the work and fits the view", () => {
 });
 
 test("a paint stroke adds to the layer and schedules a save; the tick saves; ok clears saving", () => {
-  let { m, fx } = fold(ready(), [ptr("down", 10, 10, 100), ptr("move", 30, 30, 110), ptr("move", 31, 30, 115), ptr("up", 50, 50, 120)]);
+  let { m, fx } = fold(plain(), [ptr("down", 10, 10, 100), ptr("move", 30, 30, 110), ptr("move", 31, 30, 115), ptr("up", 50, 50, 120)]);
   assert.equal(m.gesture, null);
   const strokes = m.paint.layers.land!;
   assert.equal(strokes.length, 1);
@@ -78,7 +83,7 @@ test("a paint stroke adds to the layer and schedules a save; the tick saves; ok 
 });
 
 test("erase and layer/size choices shape the stroke", () => {
-  const m = fold(ready(), [
+  const m = fold(plain(), [
     { type: "tool", tool: { mode: "paint", layer: "rivers", erase: true } },
     { type: "size", layer: "rivers", size: 9 },
     ptr("down", 5, 5, 0),
@@ -87,18 +92,31 @@ test("erase and layer/size choices shape the stroke", () => {
   assert.deepEqual(m.paint.layers.rivers![0], { id: "s-s-0", size: 9, points: [[5, 5]], erase: true });
 });
 
-test("a failed paint save keeps the paint dirty and toasts", () => {
-  const a = fold(ready(), [ptr("down", 1, 1, 0), ptr("up", 1, 1, 10), { type: "tick", t: 2000 }]);
+test("a failed paint save keeps the paint dirty, toasts, and tries again", () => {
+  const a = fold(plain(), [ptr("down", 1, 1, 0), ptr("up", 1, 1, 10), { type: "tick", t: 2000 }]);
   const id = http(a.fx)[0]!.id;
   const b = fold(a.m, [{ type: "reply", id, ok: false, data: { error: "disk full" } }]);
   assert.equal(b.m.saving, false);
   assert.notEqual(b.m.paintChangedAt, null);
-  assert.equal(b.m.toast, "paint: disk full");
+  assert.equal(b.m.toast, "paint not saved (disk full); trying again");
+  const retry = b.fx.find((e): e is Extract<Effect, { type: "later" }> => e.type === "later" && e.msg.type === "tick")!;
+  assert.ok(retry !== undefined);
+  // The retry's tick saves again.
+  assert.equal(http(fold(b.m, [retry.msg]).fx).length, 1);
+});
+
+test("a failed message goes back in the composer", () => {
+  const a = fold(plain(), [{ type: "composeText", index: 0, text: "a tower" }, { type: "send" }]);
+  const id = http(a.fx)[0]!.id;
+  assert.equal(composerParts(a.m.composer).length === 0 || (composerParts(a.m.composer)[0] as { text: string }).text === "", true);
+  const b = fold(a.m, [{ type: "reply", id, ok: false, data: { error: "connection refused" } }]);
+  assert.deepEqual(composerParts(b.m.composer), [{ text: "a tower" }]);
+  assert.match(b.m.toast ?? "", /back in the box/);
 });
 
 test("undo and redo", () => {
   const stroke = [ptr("down", 1, 1, 0), ptr("move", 20, 20, 1), ptr("up", 20, 20, 2)];
-  const a = fold(ready(), [...stroke, ...stroke.map((p) => ({ ...p, t: 100 }) as Msg)]);
+  const a = fold(plain(), [...stroke, ...stroke.map((p) => ({ ...p, t: 100 }) as Msg)]);
   assert.equal(a.m.paint.layers.land!.length, 2);
   assert.equal(a.m.undo.length, 2);
   const u = fold(a.m, [{ type: "undo" }]);
@@ -118,7 +136,7 @@ test("undo and redo", () => {
 });
 
 test("Cmd-Z and Cmd-Shift-Z are undo and redo", () => {
-  const a = fold(ready(), [ptr("down", 1, 1, 0), ptr("up", 1, 1, 1), { type: "key", key: "z", meta: true, shift: false }]);
+  const a = fold(plain(), [ptr("down", 1, 1, 0), ptr("up", 1, 1, 1), { type: "key", key: "z", meta: true, shift: false }]);
   assert.deepEqual(a.m.paint.layers, {});
   const b = fold(a.m, [{ type: "key", key: "Z", meta: true, shift: true }]);
   assert.equal(b.m.paint.layers.land!.length, 1);
@@ -127,7 +145,7 @@ test("Cmd-Z and Cmd-Shift-Z are undo and redo", () => {
 const markTool = (shape: "point" | "path" | "area" | "arrow"): Msg => ({ type: "tool", tool: { mode: "mark", shape } });
 
 test("a click with a mark tool adds a point mark and a mark segment", () => {
-  const a = fold(ready(), [markTool("path"), ptr("down", 100, 120, 5), ptr("up", 101, 121, 6)]);
+  const a = fold(plain(), [markTool("path"), ptr("down", 100, 120, 5), ptr("up", 101, 121, 6)]);
   const c = a.m.composer;
   assert.deepEqual(c.marks, [{ id: "k-s-0", shape: { kind: "point", at: [100, 120] } }]);
   assert.deepEqual(c.segments, [{ text: "" }, { mark: "k-s-0" }, { text: " " }]);
@@ -136,16 +154,16 @@ test("a click with a mark tool adds a point mark and a mark segment", () => {
 });
 
 test("a drag with the path tool gives a path mark; area and arrow likewise", () => {
-  const p = fold(ready(), [markTool("path"), ptr("down", 0, 0, 0), ptr("move", 50, 0, 1), ptr("move", 50, 50, 2), ptr("up", 80, 80, 3)]).m;
+  const p = fold(plain(), [markTool("path"), ptr("down", 0, 0, 0), ptr("move", 50, 0, 1), ptr("move", 50, 50, 2), ptr("up", 80, 80, 3)]).m;
   assert.deepEqual(p.composer.marks[0]!.shape, { kind: "path", points: [[0, 0], [50, 0], [50, 50], [80, 80]] });
-  const ar = fold(ready(), [markTool("arrow"), ptr("down", 0, 0, 0), ptr("move", 30, 30, 1), ptr("up", 60, 40, 2)]).m;
+  const ar = fold(plain(), [markTool("arrow"), ptr("down", 0, 0, 0), ptr("move", 30, 30, 1), ptr("up", 60, 40, 2)]).m;
   assert.deepEqual(ar.composer.marks[0]!.shape, { kind: "arrow", from: [0, 0], to: [60, 40] });
-  const ae = fold(ready(), [markTool("area"), ptr("down", 0, 0, 0), ptr("move", 50, 0, 1), ptr("up", 50, 50, 2)]).m;
+  const ae = fold(plain(), [markTool("area"), ptr("down", 0, 0, 0), ptr("move", 50, 0, 1), ptr("up", 50, 50, 2)]).m;
   assert.deepEqual(ae.composer.marks[0]!.shape, { kind: "area", points: [[0, 0], [50, 0], [50, 50]] });
 });
 
 test("composeText then send posts parts and marks in order and resets the composer", () => {
-  const a = fold(ready(), [
+  const a = fold(plain(), [
     { type: "composeText", index: 0, text: "castle " },
     markTool("point"),
     ptr("down", 7, 8, 0),
@@ -166,28 +184,29 @@ test("composeText then send posts parts and marks in order and resets the compos
   // The reply focuses the new thread and keeps replying in it.
   const b = fold(a.m, [{ type: "reply", id: posts[0]!.id, ok: true, data: { thread: "t-1" } }]);
   assert.equal(b.m.focus, "t-1");
-  assert.equal(b.m.composer.thread, "t-1");
+  // The composer stays on "new thread": the next message is not taken as a reply.
+  assert.equal(b.m.composer.thread, null);
 });
 
 test("send in a thread carries the thread id; an empty composer sends nothing", () => {
-  const a = fold(ready(), [{ type: "send" }]);
+  const a = fold(plain(), [{ type: "send" }]);
   assert.deepEqual(a.fx, []);
-  const b = fold(ready(), [{ type: "composeText", index: 0, text: "  " }, { type: "send" }]);
+  const b = fold(plain(), [{ type: "composeText", index: 0, text: "  " }, { type: "send" }]);
   assert.deepEqual(b.fx, []);
-  const c = fold(ready(), [{ type: "composeThread", thread: "t-9" }, { type: "composeText", index: 0, text: "hi" }, { type: "send" }]);
+  const c = fold(plain(), [{ type: "composeThread", thread: "t-9" }, { type: "composeText", index: 0, text: "hi" }, { type: "send" }]);
   assert.deepEqual(http(c.fx)[0]!.body, { thread: "t-9", parts: [{ text: "hi" }], marks: [] });
   assert.equal(c.m.composer.thread, "t-9");
 });
 
 test("a mark alone is enough to send; removing a mark drops it and merges text", () => {
-  const a = fold(ready(), [{ type: "composeText", index: 0, text: "a" }, markTool("point"), ptr("down", 1, 1, 0), ptr("up", 1, 1, 0), { type: "composeText", index: 2, text: "b" }]);
+  const a = fold(plain(), [{ type: "composeText", index: 0, text: "a" }, markTool("point"), ptr("down", 1, 1, 0), ptr("up", 1, 1, 0), { type: "composeText", index: 2, text: "b" }]);
   const b = fold(a.m, [{ type: "composeRemoveMark", mark: "k-s-0" }]);
   assert.deepEqual(b.m.composer.segments, [{ text: "ab" }]);
   assert.deepEqual(b.m.composer.marks, []);
 });
 
 test("send with unsaved paint saves it first", () => {
-  const a = fold(ready(), [ptr("down", 1, 1, 0), ptr("up", 1, 1, 1), { type: "composeText", index: 0, text: "like this" }, { type: "send" }]);
+  const a = fold(plain(), [ptr("down", 1, 1, 0), ptr("up", 1, 1, 1), { type: "composeText", index: 0, text: "like this" }, { type: "send" }]);
   const posts = http(a.fx);
   assert.deepEqual(posts.map((p) => p.path), ["/api/paint", "/api/message"]);
   assert.equal(a.m.saving, true);
@@ -195,12 +214,12 @@ test("send with unsaved paint saves it first", () => {
 });
 
 test("send is ignored while recording", () => {
-  const a = fold(ready(), [{ type: "composeText", index: 0, text: "x" }, { type: "voiceStart", t: 0 }, { type: "send" }]);
+  const a = fold(plain(), [{ type: "composeText", index: 0, text: "x" }, { type: "voiceStart", t: 0 }, { type: "send" }]);
   assert.deepEqual(http(a.fx), []);
 });
 
 function voiceRun(words: { text: string; start: number; end: number }[], live?: [string, string]): Run {
-  const a = fold(ready(), [
+  const a = fold(plain(), [
     { type: "voiceStart", t: 1000 },
     ...(live === undefined ? [] : [{ type: "voiceLive", final: live[0], interim: live[1] } satisfies Msg]),
     markTool("point"),
@@ -232,16 +251,39 @@ test("voice: a mark made mid-recording lands between the words by time", () => {
 });
 
 test("voice: recording marks are not put in the composer's segments while recording", () => {
-  const a = fold(ready(), [{ type: "voiceStart", t: 1000 }, markTool("point"), ptr("down", 1, 1, 1200), ptr("up", 1, 1, 1200)]);
+  const a = fold(plain(), [{ type: "voiceStart", t: 1000 }, markTool("point"), ptr("down", 1, 1, 1200), ptr("up", 1, 1, 1200)]);
   assert.deepEqual(a.m.composer.segments, [{ text: "" }]);
   assert.equal(a.m.composer.marks[0]!.t, 200);
   assert.deepEqual(a.fx.filter((e) => e.type === "focusComposer"), []);
 });
 
 test("voice: stop moves to transcribing with the duration and live text", () => {
-  const a = fold(ready(), [{ type: "voiceStart", t: 1000 }, { type: "voiceLive", final: "hello", interim: "wor" }, { type: "voiceStop", t: 4000 }]);
-  assert.deepEqual(a.m.composer.recording, { startedAt: 1000, live: { final: "hello wor", interim: "" }, state: "transcribing", durationMs: 3000 });
+  const a = fold(plain(), [{ type: "voiceStart", t: 1000 }, { type: "voiceLive", final: "hello", interim: "wor" }, { type: "voiceStop", t: 4000 }]);
+  const { toolBefore, ...recording } = a.m.composer.recording!;
+  assert.deepEqual(recording, { startedAt: 1000, live: { final: "hello wor", interim: "" }, state: "transcribing", durationMs: 3000 });
   assert.ok(a.fx.some((e) => e.type === "upload")); // stop uploads the audio
+  // The paint tool came back when talking stopped.
+  assert.deepEqual(a.m.tool, toolBefore);
+  assert.equal(a.m.tool.mode, "paint");
+});
+
+test("voice: while talking a click points, even from a paint tool", () => {
+  const a = fold(plain(), [{ type: "voiceStart", t: 1000 }]);
+  assert.deepEqual(a.m.tool, { mode: "mark", shape: "point" });
+  const b = fold(a.m, [ptr("down", 50, 60, 1500), ptr("up", 50, 60, 1510)]);
+  assert.equal(b.m.composer.marks.length, 1);
+  assert.deepEqual(b.m.paint, a.m.paint);
+});
+
+test("labels: a click elsewhere keeps the open label's text; emptying a label removes it", () => {
+  const a = fold(plain(), [{ type: "tool", tool: { mode: "label" } }, ptr("down", 100, 100, 0), { type: "labelText", text: "Varrow" }, ptr("down", 400, 400, 10)]);
+  assert.deepEqual(a.m.paint.labels.map((l) => l.text), ["Varrow"]);
+  // The old input's blur names its own draft, so the new draft stays open.
+  const b = fold(a.m, [{ type: "labelCommit", at: [100, 100] }]);
+  assert.notEqual(b.m.labelDraft, null);
+  const id = b.m.paint.labels[0]!.id;
+  const c = fold(b.m, [{ type: "labelCancel" }, { type: "labelEdit", id }, { type: "labelText", text: "" }, { type: "labelCommit" }]);
+  assert.deepEqual(c.m.paint.labels, []);
 });
 
 test("voice with zero words falls back to the live text spread over the duration", () => {
@@ -252,7 +294,7 @@ test("voice with zero words falls back to the live text spread over the duration
 });
 
 test("voice: a failed transcription falls back to the live text and toasts", () => {
-  const a = fold(ready(), [{ type: "voiceStart", t: 0 }, { type: "voiceLive", final: "one two", interim: "" }, { type: "voiceStop", t: 2000 }]);
+  const a = fold(plain(), [{ type: "voiceStart", t: 0 }, { type: "voiceLive", final: "one two", interim: "" }, { type: "voiceStop", t: 2000 }]);
   const id = Object.keys(a.m.pending)[0]!;
   const b = fold(a.m, [{ type: "reply", id, ok: false, data: { error: "no key" } }]);
   assert.deepEqual(b.m.composer.segments, [{ text: "one two " }]);
@@ -261,18 +303,18 @@ test("voice: a failed transcription falls back to the live text and toasts", () 
 });
 
 test("voice: typed text before recording stays in front; cancel drops timed marks", () => {
-  const a = fold(ready(), [{ type: "composeText", index: 0, text: "first" }, { type: "voiceStart", t: 0 }, markTool("point"), ptr("down", 1, 1, 10), ptr("up", 1, 1, 10), { type: "voiceCancel" }]);
+  const a = fold(plain(), [{ type: "composeText", index: 0, text: "first" }, { type: "voiceStart", t: 0 }, markTool("point"), ptr("down", 1, 1, 10), ptr("up", 1, 1, 10), { type: "voiceCancel" }]);
   assert.equal(a.m.composer.recording, null);
   assert.deepEqual(a.m.composer.marks, []);
   assert.deepEqual(a.fx.at(-1), { type: "voice", action: "cancel" });
-  const b = fold(ready(), [{ type: "composeText", index: 0, text: "first" }, { type: "voiceStart", t: 0 }, { type: "voiceStop", t: 1000 }]);
+  const b = fold(plain(), [{ type: "composeText", index: 0, text: "first" }, { type: "voiceStart", t: 0 }, { type: "voiceStop", t: 1000 }]);
   const id = Object.keys(b.m.pending)[0]!;
   const c = fold(b.m, [{ type: "reply", id, ok: true, data: { text: "", words: [{ text: "second", start: 0, end: 5 }], stt: "w", audio: "a" } }]);
   assert.deepEqual(c.m.composer.segments, [{ text: "first second " }]);
 });
 
 test("labels: the label tool makes a draft; text and commit add a label to the paint", () => {
-  const a = fold(ready(), [{ type: "tool", tool: { mode: "label" } }, ptr("down", 300, 200, 0)]);
+  const a = fold(plain(), [{ type: "tool", tool: { mode: "label" } }, ptr("down", 300, 200, 0)]);
   assert.deepEqual(a.m.labelDraft, { at: [300, 200], text: "", id: null });
   const b = fold(a.m, [{ type: "labelText", text: "  Port Vell " }, { type: "labelCommit" }]);
   assert.equal(b.m.labelDraft, null);
@@ -293,11 +335,11 @@ test("labels: the label tool makes a draft; text and commit add a label to the p
 });
 
 test("a hello of a different build after one was seen reloads; the same build does not", () => {
-  const a = fold(ready(), [hello("b2")]);
+  const a = fold(plain(), [hello("b2")]);
   assert.deepEqual(a.fx, [{ type: "reload" }]);
   assert.equal(a.m.build, "b1");
-  assert.deepEqual(fold(ready(), [hello("b1")]).fx, []);
-  assert.deepEqual(fold(ready(), [{ type: "server", event: { type: "reload", build: "b3" } }]).fx, [{ type: "reload" }]);
+  assert.deepEqual(fold(plain(), [hello("b1")]).fx, []);
+  assert.deepEqual(fold(plain(), [{ type: "server", event: { type: "reload", build: "b3" } }]).fx, [{ type: "reload" }]);
 });
 
 test("hello keeps unsaved local paint across a reload and saves it", () => {
@@ -310,12 +352,12 @@ test("hello keeps unsaved local paint across a reload and saves it", () => {
 
 test("server entries append to the work's entries", () => {
   const e: Entry = { type: "progress", by: "agent", text: "x", at: "t", commit: null };
-  const a = fold(ready(), [{ type: "server", event: { type: "entries", entries: [e] } }]);
+  const a = fold(plain(), [{ type: "server", event: { type: "entries", from: 0, entries: [e] } }]);
   assert.deepEqual(a.m.work!.entries, [e]);
 });
 
 test("accept posts the action", () => {
-  const a = fold(ready(), [{ type: "accept", thread: "t-1" }]);
+  const a = fold(plain(), [{ type: "accept", thread: "t-1" }]);
   assert.deepEqual(http(a.fx).map((h) => [h.path, h.body]), [["/api/action", { thread: "t-1", action: "accept" }]]);
 });
 
@@ -343,4 +385,34 @@ test("determinism: folding the same messages twice gives equal models", () => {
   assert.deepEqual(a.m, b.m);
   assert.deepEqual(a.fx, b.fx);
   assert.equal(a.m.seq > 0, true);
+});
+
+test("a pan drag moves the view by the pointer's screen travel, at any scale", () => {
+  const start = { ...ready(), tool: { mode: "pan" as const } };
+  const before = start.view;
+  const { m } = fold(start, [ptr("down", 100, 100, 1), ptr("move", 130, 90, 2), ptr("move", 160, 80, 3), ptr("up", 160, 80, 4)]);
+  assert.ok(Math.abs(m.view.x - (before.x + 60)) < 1e-9);
+  assert.ok(Math.abs(m.view.y - (before.y - 20)) < 1e-9);
+  assert.equal(m.view.scale, before.scale);
+});
+
+test("zoom keeps the work point under the pointer, wheel after wheel", () => {
+  let m = ready();
+  const under = (mm: Model): [number, number] => [(400 - mm.view.x) / mm.view.scale, (300 - mm.view.y) / mm.view.scale];
+  const at = under(m);
+  m = fold(m, [{ type: "wheel", x: 400, y: 300, dx: 0, dy: -40, zoom: true }, { type: "wheel", x: 400, y: 300, dx: 0, dy: -40, zoom: true }]).m;
+  const after = under(m);
+  assert.ok(Math.abs(after[0] - at[0]) < 1e-9 && Math.abs(after[1] - at[1]) < 1e-9);
+});
+
+test("a mark goes in at the caret, splitting the text, and the caret follows it", () => {
+  const a = fold(plain(), [
+    { type: "composeText", index: 0, text: "a castle and a road" },
+    { type: "composeCaret", index: 0, offset: 8 },
+    { type: "tool", tool: { mode: "mark", shape: "point" } },
+    ptr("down", 10, 10, 0),
+    ptr("up", 10, 10, 5),
+  ]);
+  assert.deepEqual(a.m.composer.segments, [{ text: "a castle" }, { mark: "k-s-0" }, { text: " and a road" }]);
+  assert.deepEqual(a.m.composer.caret, { index: 2, offset: 1 });
 });

@@ -4,7 +4,7 @@
 import type { JSX } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import type { Entry, Mark, MessageEntry, Part, Shape, Thread, Vec2 } from "../../shared/journal.js";
-import { CHAT_THREAD, threads as foldThreads } from "../../shared/journal.js";
+import { CHAT_THREAD, markNumbers, threads as foldThreads } from "../../shared/journal.js";
 import type { LayerDef } from "../../shared/kinds.js";
 import type { Paint, Stroke } from "../../shared/work.js";
 import type { Dispatch } from "../tea.js";
@@ -16,11 +16,11 @@ type D = Dispatch<Msg>;
 const MARK_COLOR = "#d6336c";
 const AGENT_MARK_COLOR = "#1c7ed6";
 
-/** Each mark's number within its message (1, 2, …), as the chips and the canvas show it. */
-function markNumbers(parts: readonly Part[]): Map<string, number> {
-  const n = new Map<string, number>();
-  for (const p of parts) if ("mark" in p && !n.has(p.mark)) n.set(p.mark, n.size + 1);
-  return n;
+
+
+/** The composer's marks, numbered after `start` (the marks already in the thread it replies to). */
+function composerMarkNumbers(m: Model, start: number): Map<string, number> {
+  return markNumbers([{ parts: m.composer.segments.map((s) => ("mark" in s ? { mark: s.mark } : { text: s.text })) }], start);
 }
 
 function pts(points: readonly Vec2[]): string {
@@ -106,13 +106,15 @@ function Stage({ m, d, paint, shownMarks }: { m: Model; d: D; paint: Paint; show
   const info = m.work!.info;
   const kind = m.kind!;
   const ref = useRef<HTMLDivElement>(null);
-  const toWork = (e: { clientX: number; clientY: number }): Vec2 => {
+  const draftAt = m.labelDraft?.at;
+  // Screen pixels from the stage's corner; update turns them into work units with the current view.
+  const toStage = (e: { clientX: number; clientY: number }): Vec2 => {
     const r = ref.current!.getBoundingClientRect();
-    return [(e.clientX - r.left - m.view.x) / m.view.scale, (e.clientY - r.top - m.view.y) / m.view.scale];
+    return [e.clientX - r.left, e.clientY - r.top];
   };
   const pointer = (phase: "down" | "move" | "up") => (e: PointerEvent) => {
     if (phase === "down") (e.currentTarget as Element).setPointerCapture(e.pointerId);
-    const [x, y] = toWork(e);
+    const [x, y] = toStage(e);
     d({ type: "pointer", phase, x, y, t: now(), button: e.button, shift: e.shiftKey });
   };
   useEffect(() => {
@@ -120,7 +122,7 @@ function Stage({ m, d, paint, shownMarks }: { m: Model; d: D; paint: Paint; show
     if (el === null) return;
     const wheel = (e: WheelEvent): void => {
       e.preventDefault();
-      const [x, y] = toWork(e);
+      const [x, y] = toStage(e);
       d({ type: "wheel", x, y, dx: e.deltaX, dy: e.deltaY, zoom: e.ctrlKey || e.metaKey });
     };
     el.addEventListener("wheel", wheel, { passive: false });
@@ -142,7 +144,7 @@ function Stage({ m, d, paint, shownMarks }: { m: Model; d: D; paint: Paint; show
     <div class="stage" ref={ref} style={{ cursor }} onPointerDown={pointer("down")} onPointerMove={pointer("move")} onPointerUp={pointer("up")} onPointerLeave={() => d({ type: "pointer", phase: "leave", x: 0, y: 0, t: now() })}>
       <div class="sheet" style={{ width: `${info.width}px`, height: `${info.height}px`, transform: `translate(${m.view.x}px, ${m.view.y}px) scale(${scale})` }}>
         <div class="base" style={{ background: kind.base.color }} />
-        {m.layersShown.render && m.work!.sketch.error === undefined && <SketchHost version={m.work!.sketch.version} width={info.width} height={info.height} />}
+        {m.layersShown.render && <SketchHost version={m.work!.sketch.version} width={info.width} height={info.height} d={d} />}
         <svg class="overlay" width={info.width} height={info.height} viewBox={`0 0 ${info.width} ${info.height}`}>
           <g class="paint" opacity={m.layersShown.paint}>
             {kind.layers.map((layer) => {
@@ -164,7 +166,9 @@ function Stage({ m, d, paint, shownMarks }: { m: Model; d: D; paint: Paint; show
           )}
         </svg>
         {m.labelDraft !== null && (
+          // Keyed by place, so each draft is its own input and its blur names it.
           <input
+            key={`${draftAt![0]},${draftAt![1]}`}
             class="label-input"
             style={{ left: `${m.labelDraft.at[0]}px`, top: `${m.labelDraft.at[1]}px` }}
             value={m.labelDraft.text}
@@ -176,11 +180,17 @@ function Stage({ m, d, paint, shownMarks }: { m: Model; d: D; paint: Paint; show
               if (e.key === "Enter") d({ type: "labelCommit" });
               if (e.key === "Escape") d({ type: "labelCancel" });
             }}
-            onBlur={() => d({ type: "labelCommit" })}
+            onBlur={() => d({ type: "labelCommit", at: draftAt! })}
           />
         )}
       </div>
-      {m.work!.sketch.error !== undefined && <div class="sketch-error">sketch error: {m.work!.sketch.error}</div>}
+      {m.work!.sketch.error !== undefined && (
+        <details class="sketch-error">
+          <summary>the agent's latest edit does not build; showing the last good drawing</summary>
+          {m.work!.sketch.error}
+        </details>
+      )}
+      {m.sketchRun !== null && !m.sketchRun.ok && m.sketchRun.version === m.work!.sketch.version && <div class="sketch-error">the drawing failed: {m.sketchRun.error}</div>}
     </div>
   );
 }
@@ -284,8 +294,7 @@ const STATE_LABEL: Record<Thread["state"], string> = {
   resolved: "resolved",
 };
 
-function MessageView({ msg, focus, d }: { msg: MessageEntry; focus: boolean; d: D }): JSX.Element {
-  const numbers = markNumbers(msg.parts);
+function MessageView({ msg, focus, d, numbers }: { msg: MessageEntry; focus: boolean; d: D; numbers: ReadonlyMap<string, number> }): JSX.Element {
   return (
     <div class={`message by-${msg.by}`} data-message={msg.id}>
       <div class="who">
@@ -315,14 +324,15 @@ function MessageView({ msg, focus, d }: { msg: MessageEntry; focus: boolean; d: 
   );
 }
 
-function ThreadView({ t, focused, d }: { t: Thread; focused: boolean; d: D }): JSX.Element {
-  const items = [...t.messages.map((m) => ({ at: m.at, el: <MessageView key={m.id} msg={m} focus={focused} d={d} /> }))];
+function ThreadView({ t, focused, d, m }: { t: Thread; focused: boolean; d: D; m: Model }): JSX.Element {
+  const numbers = markNumbers(t.messages);
+  const items = [...t.messages.map((m) => ({ at: m.at, el: <MessageView key={m.id} msg={m} focus={focused} d={d} numbers={numbers} /> }))];
   for (const s of t.states) {
     if (s.note !== undefined) items.push({ at: s.at, el: <div key={`${s.at}-${s.action}`} class="state-note">{s.by === "agent" ? "agent" : "you"} · {s.action}: {s.note}</div> });
   }
   items.sort((a, b) => a.at.localeCompare(b.at));
   return (
-    <section class={`thread state-${t.state} ${focused ? "focused" : ""}`} data-thread={t.id} onClick={() => !focused && d({ type: "focus", thread: t.id })}>
+    <section class={`thread state-${t.state} ${focused ? "focused" : ""}`} data-thread={t.id} onClick={() => (!focused || m.composer.thread !== t.id) && d({ type: "focus", thread: t.id })}>
       <header>
         <span class={`badge ${t.state}`}>{STATE_LABEL[t.state]}</span>
         <span class="title">{t.title}</span>
@@ -337,6 +347,18 @@ function ThreadView({ t, focused, d }: { t: Thread; focused: boolean; d: D }): J
             accept
           </button>
         )}
+        {focused && t.state !== "resolved" && (
+          <button
+            class="link close"
+            title="close this thread: you no longer want it"
+            onClick={(e) => {
+              e.stopPropagation();
+              d({ type: "accept", thread: t.id, action: "close" });
+            }}
+          >
+            close
+          </button>
+        )}
       </header>
       {focused ? items.map((i) => i.el) : <div class="preview">{t.messages.length} message{t.messages.length === 1 ? "" : "s"}</div>}
     </section>
@@ -346,8 +368,16 @@ function ThreadView({ t, focused, d }: { t: Thread; focused: boolean; d: D }): J
 function Composer({ m, d }: { m: Model; d: D }): JSX.Element {
   const c = m.composer;
   const rec = c.recording;
-  const numbers = markNumbers(c.segments.map((s) => ("mark" in s ? { mark: s.mark } : { text: s.text })));
+  const t = c.thread === null || m.work === null ? undefined : foldThreads(m.work.entries).get(c.thread);
+  const numbers = composerMarkNumbers(m, t === undefined ? 0 : markNumbers(t.messages).size);
   const lastText = c.segments.length - 1;
+  // The caret's place goes in the model, so a mark made next lands there (and a replay knows where it went).
+  const caretAt = (index: number): void => {
+    const sel = getSelection();
+    if (sel === null || sel.rangeCount === 0) return;
+    const offset = sel.focusOffset;
+    if (c.caret === null || c.caret.index !== index || c.caret.offset !== offset) d({ type: "composeCaret", index, offset });
+  };
   return (
     <div class="composer">
       <div class="to">
@@ -358,7 +388,7 @@ function Composer({ m, d }: { m: Model; d: D }): JSX.Element {
           </button>
         )}
       </div>
-      <div class="segments" onClick={() => document.querySelector<HTMLElement>(`[data-segment="${lastText}"]`)?.focus()}>
+      <div class="segments" onClick={(e) => e.target === e.currentTarget && document.querySelector<HTMLElement>(`[data-segment="${lastText}"]`)?.focus()}>
         {c.segments.map((s: Segment, i) =>
           "text" in s ? (
             <span
@@ -366,7 +396,13 @@ function Composer({ m, d }: { m: Model; d: D }): JSX.Element {
               class="seg-text"
               data-segment={i}
               contentEditable
-              onInput={(e) => d({ type: "composeText", index: i, text: e.currentTarget.textContent ?? "" })}
+              onInput={(e) => {
+                d({ type: "composeText", index: i, text: e.currentTarget.textContent ?? "" });
+                caretAt(i);
+              }}
+              onKeyUp={() => caretAt(i)}
+              onMouseUp={() => caretAt(i)}
+              onFocus={() => caretAt(i)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
@@ -420,8 +456,9 @@ function Composer({ m, d }: { m: Model; d: D }): JSX.Element {
 
 function ChatView({ t, d }: { t: Thread | undefined; d: D }): JSX.Element {
   if (t === undefined) return <div class="empty">Talk with the agent about anything: the whole picture, the style, what to try next. Marks work here too.</div>;
+  const chatNumbers = markNumbers(t.messages);
   const items = [
-    ...t.messages.map((m) => ({ at: m.at, el: <MessageView key={m.id} msg={m} focus={true} d={d} /> })),
+    ...t.messages.map((m) => ({ at: m.at, el: <MessageView key={m.id} msg={m} focus={true} d={d} numbers={chatNumbers} /> })),
     ...t.states.filter((s) => s.note !== undefined).map((s) => ({ at: s.at, el: <div key={`${s.at}-${s.action}`} class="state-note">{s.by === "agent" ? "agent" : "you"} · {s.action}: {s.note}</div> })),
   ].sort((a, b) => a.at.localeCompare(b.at));
   return (
@@ -464,7 +501,7 @@ function Conversation({ m, d, entries }: { m: Model; d: D; entries: readonly Ent
           <>
             {all.length === 0 && <div class="empty">Say what you want to make. Paint rough shapes, then talk or type, pointing as you go.</div>}
             {all.map((t) => (
-              <ThreadView key={t.id} t={t} focused={m.focus === t.id} d={d} />
+              <ThreadView key={t.id} t={t} focused={m.focus === t.id} d={d} m={m} />
             ))}
           </>
         )}
@@ -512,14 +549,14 @@ export function view(m: Model, d: D): JSX.Element {
   const paint = m.past?.paint ?? m.paint;
   // Marks on the canvas: the composer's, and the focused thread's.
   const shown: { mark: Mark; n: number; color: string }[] = [];
-  const composerNumbers = markNumbers(m.composer.segments.map((s) => ("mark" in s ? { mark: s.mark } : { text: s.text })));
-  for (const k of m.composer.marks) shown.push({ mark: k, n: composerNumbers.get(k.id) ?? m.composer.marks.indexOf(k) + 1, color: MARK_COLOR });
-  if (m.focus !== null) {
-    const t = foldThreads(entries).get(m.focus);
-    for (const msg of t?.messages ?? []) {
-      const n = markNumbers(msg.parts);
-      for (const k of msg.marks) shown.push({ mark: k, n: n.get(k.id) ?? 0, color: msg.by === "agent" ? AGENT_MARK_COLOR : MARK_COLOR });
-    }
+  // Numbers run across a thread, and a reply's marks go on from its thread's.
+  const focused = m.focus === null ? undefined : foldThreads(entries).get(m.focus);
+  const threadNumbers = markNumbers(focused?.messages ?? []);
+  const replying = m.composer.thread !== null && m.composer.thread === m.focus;
+  const composerNumbers = composerMarkNumbers(m, replying ? threadNumbers.size : 0);
+  for (const k of m.composer.marks) shown.push({ mark: k, n: composerNumbers.get(k.id) ?? 0, color: MARK_COLOR });
+  for (const msg of focused?.messages ?? []) {
+    for (const k of msg.marks) shown.push({ mark: k, n: threadNumbers.get(k.id) ?? 0, color: msg.by === "agent" ? AGENT_MARK_COLOR : MARK_COLOR });
   }
   return (
     <div class="app" tabIndex={-1} onKeyDown={(e) => {

@@ -4,6 +4,7 @@
 // page to run, and runs an agent adapter (agents.ts). The folder stays the
 // truth: the CLI and the agent can change it at any time, and the watcher
 // passes the change on.
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { existsSync, readFileSync, statSync, watch, writeFileSync } from "node:fs";
@@ -19,7 +20,9 @@ import {
   JOURNAL_FILE,
   SKETCH_FILE,
   appendEntry,
-  commitAll,
+  PERSON_PATHS,
+  commitPaths,
+  journalAt,
   findWork,
   headCommit,
   history,
@@ -140,8 +143,12 @@ export async function serve(opts: ServeOptions): Promise<Served> {
   });
 
   // --- the sketch ----------------------------------------------------------
-  let sketch: SketchState = { version: 0 };
-  let sketchCode = "";
+  let sketch: SketchState = { version: "" };
+  const sketchDir = localDir(dir, "sketches");
+  const sketchCode = (version: string): string | null => {
+    const file = join(sketchDir, `${version}.js`);
+    return /^[0-9a-f]{12}$/.test(version) && existsSync(file) ? readFileSync(file, "utf8") : null;
+  };
   let building: Promise<void> | null = null;
   let again = false;
   const rebuildSketch = async (): Promise<void> => {
@@ -154,14 +161,15 @@ export async function serve(opts: ServeOptions): Promise<Served> {
         again = false;
         const started = Date.now();
         const result = await buildSketch(join(dir, SKETCH_FILE));
-        const version = sketch.version + 1;
         if (result.ok) {
-          sketchCode = result.code;
+          const version = createHash("sha256").update(result.code).digest("hex").slice(0, 12);
+          writeFileSync(join(sketchDir, `${version}.js`), result.code);
           sketch = { version };
           log.info("sketch.built", { version, ms: Date.now() - started });
         } else {
-          sketch = { version, error: result.error };
-          log.warn("sketch.build-failed", { version, error: result.error });
+          // The last good drawing stays up; the error is shown beside it.
+          sketch = { version: sketch.version, error: result.error };
+          log.warn("sketch.build-failed", { version: sketch.version, error: result.error });
         }
         broadcast({ type: "sketch", sketch });
       } while (again);
@@ -185,12 +193,25 @@ export async function serve(opts: ServeOptions): Promise<Served> {
   });
 
   // --- watching the folder -------------------------------------------------
+  // A bad journal line or a missing file is logged, not fatal: the next change tries again.
+  const safely = (where: string, f: () => void): void => {
+    try {
+      f();
+    } catch (error) {
+      log.error("watch.failed", { where, error: String(error) });
+    }
+  };
   let journalOffset = existsSync(join(dir, JOURNAL_FILE)) ? statSync(join(dir, JOURNAL_FILE)).size : 0;
+  let journalCount = readJournal(dir).length;
   let lastHead = headCommit(dir);
   const readNewEntries = (): void => {
     const path = join(dir, JOURNAL_FILE);
     const size = statSync(path).size;
-    if (size < journalOffset) journalOffset = 0; // replaced, not appended: read it all again
+    if (size < journalOffset) {
+      // Replaced, not appended: read it all again (pages skip what they have by index).
+      journalOffset = 0;
+      journalCount = 0;
+    }
     if (size === journalOffset) return;
     const text = readFileSync(path).subarray(journalOffset, size).toString("utf8");
     // Only whole lines: a torn last line waits for the next change.
@@ -200,7 +221,8 @@ export async function serve(opts: ServeOptions): Promise<Served> {
     const entries = parseJournal(text.slice(0, end + 1));
     if (entries.length === 0) return;
     for (const e of entries) log.info("journal", summarize(e));
-    broadcast({ type: "entries", entries });
+    broadcast({ type: "entries", from: journalCount, entries });
+    journalCount += entries.length;
     agent.onEntries(entries, readJournal(dir));
     const head = headCommit(dir);
     if (head !== lastHead) {
@@ -211,7 +233,7 @@ export async function serve(opts: ServeOptions): Promise<Served> {
   let sketchTimer: ReturnType<typeof setTimeout> | undefined;
   const watchers: FSWatcher[] = [
     watch(dir, (_event, name) => {
-      if (name === JOURNAL_FILE) readNewEntries();
+      if (name === JOURNAL_FILE) safely("watch", readNewEntries);
       else if (name !== null && name.endsWith("-tea.ts") && !name.startsWith("codapple-")) {
         clearTimeout(sketchTimer);
         sketchTimer = setTimeout(() => void rebuildSketch(), 60);
@@ -219,10 +241,11 @@ export async function serve(opts: ServeOptions): Promise<Served> {
     }),
   ];
   // fs.watch can miss events; a slow poll is the backstop for the journal.
-  const poll = setInterval(readNewEntries, 1500);
+  const poll = setInterval(() => safely("poll", readNewEntries), 1500);
 
   // --- requests --------------------------------------------------------------
-  const snapshot = (): WorkSnapshot => ({ info: readInfo(dir), paint: readPaint(dir), entries: readJournal(dir), history: history(dir), sketch, agent: agentStatus });
+  const workId = createHash("sha256").update(dir).digest("hex").slice(0, 12);
+  const snapshot = (): WorkSnapshot => ({ id: workId, info: readInfo(dir), paint: readPaint(dir), entries: readJournal(dir), history: history(dir), sketch, agent: agentStatus });
 
   const routes = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -235,11 +258,13 @@ export async function serve(opts: ServeOptions): Promise<Served> {
       return send(res, 200, out, TYPES[extname(path)]);
     }
     if (method === "GET" && path === "/sketch.js") {
-      if (sketch.error !== undefined) throw new HttpError(500, sketch.error);
-      return send(res, 200, sketchCode, "text/javascript");
+      const code = sketchCode(url.searchParams.get("v") ?? sketch.version);
+      if (code === null) throw new HttpError(404, `no sketch build ${url.searchParams.get("v") ?? ""}`);
+      return send(res, 200, code, "text/javascript");
     }
     if (method === "GET" && path === "/events") {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
+      safely("hello", readNewEntries); // so what the snapshot holds is not broadcast again
       res.write(`data: ${JSON.stringify({ type: "hello", build: client.build(), work: snapshot() } satisfies ServerEvent)}\n\n`);
       clients.add(res);
       log.info("page.connected", { pages: clients.size });
@@ -259,8 +284,7 @@ export async function serve(opts: ServeOptions): Promise<Served> {
       const sha = path.slice("/api/at/".length);
       if (!/^[0-9a-f]{4,40}$/.test(sha)) throw new HttpError(400, "not a commit");
       const paint = fileAt(dir, sha, "paint/paint.json");
-      const journal = fileAt(dir, sha, JOURNAL_FILE);
-      return send(res, 200, { paint: paint === null ? null : JSON.parse(paint), entries: journal === null ? [] : parseJournal(journal) });
+      return send(res, 200, { paint: paint === null ? null : JSON.parse(paint), entries: journalAt(dir, sha) });
     }
     if (method === "GET" && path.startsWith("/assets/")) {
       const file = normalize(join(dir, decodeURIComponent(path)));
@@ -273,7 +297,7 @@ export async function serve(opts: ServeOptions): Promise<Served> {
       const summary = paintSummary(before, paint);
       if (summary === "no change") return send(res, 200, { commit: headCommit(dir), summary });
       writePaint(dir, paint);
-      const commit = commitAll(dir, `paint: ${summary}`);
+      const commit = commitPaths(dir, `paint: ${summary}`, PERSON_PATHS);
       appendEntry(dir, { type: "paint", by: "person", summary }, { commit });
       log.info("paint.saved", { summary, commit });
       broadcast({ type: "paint", paint, history: history(dir) });
@@ -302,6 +326,7 @@ export async function serve(opts: ServeOptions): Promise<Served> {
     }
     if (method === "POST" && path === "/api/action") {
       const post = await json<PostAction>(req);
+      if (post.action !== "accept" && post.action !== "close") throw new HttpError(400, `the page may accept or close, not ${String(post.action)}`);
       const t = threads(readJournal(dir)).get(post.thread);
       if (t === undefined) throw new HttpError(404, `no thread ${post.thread}`);
       appendEntry(dir, { type: "state", thread: t.id, by: "person", action: post.action, to: transition(t, post.action, "person") });

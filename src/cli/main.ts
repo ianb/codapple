@@ -5,12 +5,12 @@
 // development tools (dev.ts).
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, readdirSync, rmSync, watch, writeFileSync } from "node:fs";
-import { OVERLAY_FILE, overlaySketch, shownMarks } from "../node/overlay.js";
+import { overlaySketch, shownMarks } from "../node/overlay.js";
 import { createRequire } from "node:module";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import type { Action, MessageEntry, Thread, Who } from "../shared/journal.js";
-import { CHAT_THREAD, JournalError, openThreads, replyAction, transition } from "../shared/journal.js";
+import { CHAT_THREAD, JournalError, markNumbers, openThreads, replyAction, transition } from "../shared/journal.js";
 import { MarkupError, formatMessage, parseMarkup } from "../shared/markup.js";
 import { KINDS, kindOf } from "../shared/kinds.js";
 import {
@@ -18,7 +18,8 @@ import {
   SKETCH_FILE,
   WorkError,
   appendEntry,
-  commitAll,
+  AGENT_PATHS,
+  commitPaths,
   findWork,
   headCommit,
   history,
@@ -46,6 +47,7 @@ the agent's:
   show <png> [--thread t] [--caption c]   a picture in a thread (copied into assets/)
   ask <thread> <text>           -> question: ask the person something
   done <thread> <text>          commit the work, say what you did (marks welcome), then -> done
+  release <thread>              working -> open: you are stopping without finishing it
   decline <thread> <text>       say why, then -> declined
   progress <text> [--thread t]  what you are doing now (shown live)
   render [--thread t] [--paint] [--out dir]
@@ -57,6 +59,7 @@ the person's (the page does these):
   tell <text> [--thread chat]   a new thread (or into the general chat)
   reply <thread> <text>         answers a question, or reopens a done one
   accept <thread>               done -> resolved
+  close <thread>                resolve it from any state (sent by mistake, no longer wanted)
 
   log                           every thread, in short
   serve [work] [--port n] [--agent external|mock|claude]   run the page (src/server)
@@ -102,8 +105,9 @@ function threadLine(t: Thread): string {
 
 function printThread(t: Thread, full: boolean): void {
   console.log(`\n${t.id} [${t.state}] ${t.title}`);
+  const numbers = markNumbers(t.messages);
   const events = [
-    ...t.messages.map((m) => ({ at: m.at, line: `  ${m.by}: ${formatMessage(m, { full })}${m.speech ? ` (spoken; ${m.speech.stt})` : ""}` })),
+    ...t.messages.map((m) => ({ at: m.at, line: `  ${m.by}: ${formatMessage(m, { full, numbers })}${m.speech ? ` (spoken; ${m.speech.stt})` : ""}` })),
     ...t.states.map((s) => ({ at: s.at, line: `  - ${s.by} ${s.action} -> ${s.to}${s.note ? `: ${s.note}` : ""}${s.commit ? ` @${s.commit.slice(0, 7)}` : ""}` })),
   ].sort((a, b) => a.at.localeCompare(b.at));
   for (const e of events) console.log(e.line);
@@ -144,7 +148,8 @@ function summarizePaint(dir: string): string[] {
   const lines: string[] = [];
   for (const [layer, strokes] of Object.entries(paint.layers)) {
     if (strokes.length === 0) continue;
-    const pts = strokes.flatMap((s) => s.points);
+    const pts = strokes.filter((s) => s.erase !== true).flatMap((s) => s.points);
+    if (pts.length === 0) continue;
     const xs = pts.map((p) => p[0]);
     const ys = pts.map((p) => p[1]);
     const erases = strokes.filter((s) => s.erase === true).length;
@@ -200,21 +205,23 @@ export function dappleBin(): string {
  */
 export function render(dir: string, opts: { out?: string; thread?: Thread; paint?: boolean } = {}): { frame: string; transcript: string; ok: boolean; output: string } {
   const overlay = opts.thread !== undefined || opts.paint === true;
-  const outDir = resolve(opts.out ?? join(localDir(dir, "render"), overlay ? "marked" : "latest"));
-  let entry = join(dir, SKETCH_FILE);
-  if (overlay) {
-    entry = join(dir, OVERLAY_FILE);
-    writeFileSync(entry, overlaySketch({ marks: opts.thread === undefined ? [] : shownMarks(opts.thread), paint: opts.paint === true ? readPaint(dir) : null, kind: kindOf(readInfo(dir).kind) }));
-  }
-  let run: ReturnType<typeof spawnSync>;
+  const dapple = (entry: string, outDir: string, typecheck: boolean): { frame: string; transcript: string; ok: boolean; output: string } => {
+    const run = spawnSync(process.execPath, [dappleBin(), "run", entry, "--out", outDir, "--frames", "1", ...(typecheck ? [] : ["--no-typecheck"])], { encoding: "utf8" });
+    const frames = existsSync(outDir) ? readdirSync(outDir).filter((f) => f.endsWith(".png")).sort() : [];
+    return { frame: frames.length > 0 ? join(outDir, frames.at(-1)!) : "", transcript: join(outDir, "transcript.md"), ok: run.status === 0, output: `${run.stdout}${run.stderr}`.trim() };
+  };
+  // The sketch itself first, type-checked: a broken sketch fails here, marks or not.
+  const plain = dapple(join(dir, SKETCH_FILE), resolve(overlay ? join(localDir(dir, "render"), "latest") : (opts.out ?? join(localDir(dir, "render"), "latest"))), true);
+  if (!overlay || !plain.ok) return plain;
+  // The overlay: a temporary wrapper sketch, private to this render, importing the work's sketch.
+  const tmp = localDir(dir, "overlay", newId("o"));
+  const entry = join(tmp, "overlay-tea.ts");
+  writeFileSync(entry, overlaySketch({ marks: opts.thread === undefined ? [] : shownMarks(opts.thread), paint: opts.paint === true ? readPaint(dir) : null, kind: kindOf(readInfo(dir).kind) }));
   try {
-    run = spawnSync(process.execPath, [dappleBin(), "run", entry, "--out", outDir, "--frames", "1", ...(overlay ? ["--no-typecheck"] : [])], { encoding: "utf8" });
+    return dapple(entry, resolve(opts.out ?? join(localDir(dir, "render"), "marked")), false);
   } finally {
-    if (overlay) rmSync(entry, { force: true });
+    rmSync(tmp, { recursive: true, force: true });
   }
-  const output = `${run.stdout}${run.stderr}`.trim();
-  const frames = existsSync(outDir) ? readdirSync(outDir).filter((f) => f.endsWith(".png")).sort() : [];
-  return { frame: frames.length > 0 ? join(outDir, frames.at(-1)!) : "", transcript: join(outDir, "transcript.md"), ok: run.status === 0, output };
 }
 
 export async function main(argv: string[]): Promise<void> {
@@ -274,6 +281,7 @@ export async function main(argv: string[]): Promise<void> {
       return act(dir, need(args, 1, "a thread id")[0]!, "claim", "agent", "");
     case "ask": {
       const [thread, ...text] = need(args, 2, "a thread id and a question");
+      transition(findThread(dir, thread!), "ask", "agent");
       message(dir, "agent", thread!, text.join(" "));
       return act(dir, thread!, "ask", "agent", "");
     }
@@ -292,7 +300,10 @@ export async function main(argv: string[]): Promise<void> {
       const said = text.join(" ");
       parseMarkup(said, () => "check"); // a bad mark fails before anything is written
       const subject = commitSubject(said);
-      const commit = commitAll(dir, `${subject}\n\n${subject === said.trim() ? "" : `${said}\n\n`}Thread ${t.id}: ${t.title}`);
+      // A sketch that does not build is not done.
+      const check = render(dir);
+      if (!check.ok) throw new UsageError(`the sketch does not render, so ${t.id} is not done yet:\n${check.output.split("\n").slice(-15).join("\n")}`);
+      const commit = commitPaths(dir, `${subject}\n\n${subject === said.trim() ? "" : `${said}\n\n`}Thread ${t.id}: ${t.title}`, AGENT_PATHS);
       appendEntry(dir, { type: "message", id: newId("m"), thread: t.id, by: "agent", ...parseMarkup(said, () => newId("k")) }, { commit });
       return act(dir, thread!, "done", "agent", "", commit);
     }
@@ -347,6 +358,10 @@ export async function main(argv: string[]): Promise<void> {
     }
     case "accept":
       return act(dir, need(args, 1, "a thread id")[0]!, "accept", "person", "");
+    case "close":
+      return act(dir, need(args, 1, "a thread id")[0]!, "close", "person", "");
+    case "release":
+      return act(dir, need(args, 1, "a thread id")[0]!, "release", "agent", "");
     case "kinds":
       for (const k of Object.values(KINDS)) console.log(`${k.id}: ${k.title} (${k.layers.map((l) => l.id).join(", ")})`);
       return;

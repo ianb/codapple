@@ -6,13 +6,20 @@ import type { Paint, WorkInfo } from "./work.js";
 
 export type Commit = { sha: string; at: string; subject: string };
 
-/** The sketch as the page loads it: `version` changes on every rebuild; `error` when it failed to build. */
-export type SketchState = { version: number; error?: string };
+/**
+ * The sketch as the page loads it. `version` is a hash of the last good
+ * bundle (served at /sketch.js?v=<version> and kept under .codapple/sketches/,
+ * so a replay can load the drawing the person saw); `error` is set while the
+ * latest edit fails to build, and the last good version stays shown.
+ */
+export type SketchState = { version: string; error?: string };
 
 export type AgentStatus = { adapter: string; running: boolean; detail?: string };
 
 /** Everything the page needs to draw a work. */
 export type WorkSnapshot = {
+  /** Which work this is (a hash of its folder): state a page kept for another work is dropped. */
+  id: string;
   info: WorkInfo;
   paint: Paint;
   entries: Entry[];
@@ -23,7 +30,8 @@ export type WorkSnapshot = {
 
 export type ServerEvent =
   | { type: "hello"; build: string; work: WorkSnapshot }
-  | { type: "entries"; entries: Entry[] }
+  /** New journal entries; `from` is the index of the first, so a page that already has some skips them. */
+  | { type: "entries"; from: number; entries: Entry[] }
   | { type: "paint"; paint: Paint; history: Commit[] }
   | { type: "history"; history: Commit[] }
   | { type: "sketch"; sketch: SketchState }
@@ -35,7 +43,7 @@ export type ServerEvent =
 
 export type PostMessage = { thread?: string; parts: Part[]; marks: Mark[]; speech?: Speech };
 export type PostPaint = { paint: Paint };
-export type PostAction = { thread: string; action: "accept" };
+export type PostAction = { thread: string; action: "accept" | "close" };
 
 /** One word of a transcript with its time in ms from the recording's start. */
 export type Word = { text: string; start: number; end: number };

@@ -110,7 +110,7 @@ test("tell stores inline marks; log and thread show them", () => {
     { kind: "path", points: [[300, 200], [420, 260]] },
   ]);
   assert.equal(m.parts.length, 4);
-  assert.match(run(["thread", id]), /person: a castle \{point 300,200\} and a road \{path 300,200 420,260\}/);
+  assert.match(run(["thread", id]), /person: a castle \[1\]\{point 300,200\} and a road \[2\]\{path 300,200 420,260\}/);
   assert.match(run(["read"]), /threads not resolved: 1/);
 });
 
@@ -118,4 +118,38 @@ test("a bad mark exits 1 with the markup error", () => {
   const r = fail(["tell", "oops {point x,y}"]);
   assert.equal(r.status, 1);
   assert.match(r.stderr, /^codapple: "x,y" is not x,y/);
+});
+
+test("a thread the agent starts waits on the person, so wait does not hand it back", () => {
+  const id = run(["say", "I could add a sea serpent"]).trim();
+  assert.match(run(["thread", id]), /\[done\]/);
+  assert.doesNotMatch(run(["wait", "--timeout", "1"]), new RegExp(id));
+});
+
+test("ask on a thread that is not open or working fails before writing anything", () => {
+  const id = run(["tell", "a lighthouse"]).trim();
+  run(["close", id]);
+  const before = journal().length;
+  const r = fail(["ask", id, "which island?"]);
+  assert.equal(r.status, 1);
+  assert.equal(journal().length, before);
+});
+
+test("release puts a working thread back; close resolves from any state", () => {
+  const id = run(["tell", "a harbor"]).trim();
+  run(["claim", id]);
+  assert.equal(run(["release", id]).trim(), `${id}: open`);
+  assert.equal(run(["close", id]).trim(), `${id}: resolved`);
+});
+
+test("done refuses a sketch that does not render, and commits nothing", () => {
+  const id = run(["tell", "break it"]).trim();
+  run(["claim", id]);
+  execFileSync("sh", ["-c", "echo 'export const broken: number = \"no\";' >> sketch-tea.ts"], { cwd: work });
+  const head = git("rev-parse", "HEAD");
+  const r = fail(["done", id, "broke it"]);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /does not render/);
+  assert.equal(git("rev-parse", "HEAD"), head);
+  execFileSync("git", ["checkout", "sketch-tea.ts"], { cwd: work, env });
 });
