@@ -1,7 +1,7 @@
 # Codapple design
 
-Codapple makes a picture through a conversation. The person paints rough
-intent on a canvas and talks or types, pointing as they go; an agent (Claude
+Codapple makes a picture through a conversation. The person talks or types,
+painting rough intent and pointing as they go; an agent (Claude
 Code, or any agent that can run a command and read files) draws the picture as
 a [dapple](https://github.com/ianb/dapple) sketch, looks at its own renders,
 and answers on the same canvas. A fantasy map is the first kind of picture;
@@ -16,9 +16,7 @@ renders the sketch locally with dapple.
 ```
 my-map/
   work.json          kind, title, intention (what the person set out to make), size
-  paint/paint.json   what the person painted: strokes per layer, and labels
-  paint-tea.ts       the paint as a sketch module (generated on every save)
-  sketch-tea.ts      the agent's drawing: a dapple TEA sketch importing ./paint-tea.js
+  sketch-tea.ts      the agent's drawing: a dapple TEA sketch (and any files beside it)
   journal.jsonl      the conversation, append-only
   assets/            pictures and recordings posted into the conversation
   .codapple/         logs, renders, caches (not in git)
@@ -32,16 +30,22 @@ ocean under land, mountains, water and rivers; a picture has shapes and lines
 on a background. A work starts from a kind and an intention, which becomes
 the first message.
 
-### Paint
+### Paint is part of a message
 
-Paint is data, not instructions: brush strokes per layer (an erasing stroke
-cuts what came before on its layer) and labels (names to letter, at a point
-or naming an area). It is rough: "about here". The agent interprets it.
+Paint is not a saved layer the person edits: it is something they say. A
+stroke on one of the kind's layers ("land like this", "mountains here"), an
+erasing stroke ("none of that here") and a label (a name to letter at a
+place) are marks in the message being written, like points. Nothing is saved
+while painting: the strokes wait in the message, undo and redo take them out
+and put them back, and they go to the agent when the message is sent. The
+agent copies what it keeps into its sketch's own data (`codapple strokes
+<thread>` prints a thread's strokes in full) and draws the picture from that.
+Paint is rough, "about here"; the agent interprets it.
 
 ## Marks go inside commentary
 
 The person's instructions are messages, and a message is text with marks
-inside it: points, paths, areas and arrows, in the order they were made among
+inside it: points, paths, areas, arrows, strokes and labels, in the order they were made among
 the words: "put a castle [point] here, and a road [path] down to the sea".
 This is how pointing and talking work together: voice gives a stream of
 words with pointing interspersed. Typed messages work the same way: each mark
@@ -76,8 +80,8 @@ the start of the audio, and are set among the words by time
 (`src/shared/voice.ts`). If the high-quality transcript fails, the live text is
 used, its words spread over the recording's length.
 
-While talking the person can paint as well as point. A stroke is painted as
-usual and is also a `paint` mark in the message. A gesture that lasts (a
+While talking the person can paint as well as point; each stroke is a
+`paint` mark among the words. A gesture that lasts (a
 stroke, a dragged path) keeps when it began and ended; when words fall
 between, it becomes a span: the mark where it began, an end part (`{/n}` in
 markup) where it ended. Timing is approximate by a word or so; the agent reads
@@ -88,25 +92,25 @@ the marks in the context of the words and works out what was meant.
 `journal.jsonl` holds the conversation and the threads' states, append-only,
 one JSON entry per line, each stamped with its time and the work's git HEAD:
 `message`, `state` (a lifecycle change), `progress` (what the agent is doing
-now), `paint` (a paint save, with its commit). Both sides only append, so
+now); older works also have `paint` entries, from when paint was saved on
+its own. Both sides only append, so
 neither overwrites the other. A torn last line is skipped until it is whole.
 
 ## History
 
-The work's git history is the picture's history. Paint saves are commits
-("paint: 2 land strokes; label 'Port Vell'"), made after a pause and before
-any message is sent, so a message's commit holds the paint it talks about.
-`codapple done` commits the agent's change and records that commit on the
-thread. The page can step back to any commit: the paint and conversation as
-they were.
+The work's git history is the picture's history: `codapple done` commits the
+agent's change and records that commit on the thread. The page can step back
+to any commit: the drawing (the sketch as it was, built again) and the
+conversation as they were.
 
 ## The agent's side
 
 The `codapple` command, run in the work's folder: `read` (the intention,
-guidance, paint, threads not resolved, recent history), `wait` (block until a
+guidance, threads not resolved, recent history), `wait` (block until a
 thread is open), `claim`, `say`, `show`, `ask`, `done`, `decline`, `progress`,
-and `render` (dapple renders the sketch; `--thread` draws that thread's marks
-over it, numbered as the person sees them, and `--paint` their paint).
+`strokes` (a thread's strokes and labels in full), and `render` (dapple
+renders the sketch; `--thread` draws that thread's marks, strokes and labels
+over it, numbered as the person sees them).
 
 Adapters decide who answers (`codapple serve --agent`): **external** (an agent
 outside, such as a Claude Code session running `codapple wait` under Monitor),
@@ -121,7 +125,7 @@ app like a dapple sketch: a Model, Msgs folded by a pure `update`, a view, and
 effects as data. Every msg and effect is logged, so any moment of a session
 can be replayed and rendered exactly. The server watches the folder and
 pushes every change over one EventSource; it bundles the sketch with dapple
-and the page runs it live under the paint.
+and the page runs it live under the marks.
 
 ## Later
 

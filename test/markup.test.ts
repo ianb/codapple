@@ -49,7 +49,7 @@ test("errors", () => {
   assert.throws(() => parse("{path 1,2}"), /\{path\} needs at least 2 points, got 1/);
   assert.throws(() => parse("{area 1,2 3,4}"), /\{area\} needs at least 3 points, got 2/);
   assert.throws(() => parse("{arrow 1,2}"), /\{arrow\} needs at least 2 points, got 1/);
-  assert.throws(() => parse("{star 1,2}"), /unknown mark \{star 1,2\}: use point, path, area, arrow, paint, erase or image/);
+  assert.throws(() => parse("{star 1,2}"), /unknown mark \{star 1,2\}: use point, path, area, arrow, paint, erase, label or image/);
   assert.throws(() => parse("{}"), MarkupError);
 });
 

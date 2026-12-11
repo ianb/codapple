@@ -2,7 +2,7 @@
 // agents: `put the castle {point 300,200} here and a road {path 300,200 420,260}`.
 // Shapes: {point x,y} {path x,y x,y …} {area x,y x,y x,y …} {arrow x,y x,y},
 // and a brush stroke painted while talking: {paint land 24px x,y x,y …} (or
-// {erase land …}). A span's end is {/n}, n the number of its mark (`[n]` before
+// {erase land …}), and a name to letter on the picture: {label x,y Some Name}. A span's end is {/n}, n the number of its mark (`[n]` before
 // a mark gives it that number; otherwise marks count 1, 2, … in the text).
 // A picture is {image assets/name.png}. Parsing gives the parts and marks a
 // message holds; formatting turns them back into this text.
@@ -29,6 +29,11 @@ function shapeOf(raw: string): Shape {
     if (points.length < 1) throw new MarkupError(`{${kind}} needs at least 1 point in {${raw}}`);
     return { kind: "paint", layer, size, points, ...(kind === "erase" ? { erase: true } : {}) };
   }
+  if (kind === "label") {
+    const [at, ...text] = words;
+    if (at === undefined || text.length === 0) throw new MarkupError(`{label} is {label x,y Some name}, got {${raw}}`);
+    return { kind: "label", at: vec(at, raw), text: text.join(" ") };
+  }
   const rest = words;
   const pts = rest.map((r) => vec(r, raw));
   const need = (n: number): void => {
@@ -48,7 +53,7 @@ function shapeOf(raw: string): Shape {
       need(2);
       return { kind: "arrow", from: pts[0]!, to: pts[1]! };
     default:
-      throw new MarkupError(`unknown mark {${raw}}: use point, path, area, arrow, paint, erase or image`);
+      throw new MarkupError(`unknown mark {${raw}}: use point, path, area, arrow, paint, erase, label or image`);
   }
 }
 
@@ -96,6 +101,8 @@ export function formatShape(s: Shape): string {
       return `{arrow ${p(s.from)} ${p(s.to)}}`;
     case "paint":
       return `{${s.erase === true ? "erase" : "paint"} ${s.layer} ${r(s.size)}px ${s.points.map(p).join(" ")}}`;
+    case "label":
+      return `{label ${p(s.at)} ${s.text.replace(/[{}]/g, "")}}`;
   }
 }
 

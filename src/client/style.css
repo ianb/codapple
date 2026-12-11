@@ -17,7 +17,7 @@ button { font: inherit; color: inherit; }
 .app { display: flex; flex-direction: column; height: 100%; outline: none; }
 .topbar { display: flex; align-items: center; gap: 14px; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--panel); white-space: nowrap; }
 .topbar .title { font-weight: 650; font-size: 15px; }
-.topbar .kind, .topbar .saved { color: var(--muted); }
+.topbar .kind { color: var(--muted); }
 .topbar .conn { font-size: 12px; padding: 1px 7px; border-radius: 9px; background: #eee; }
 .topbar .conn.live { background: #d3f9d8; color: #2b8a3e; }
 .topbar .conn.lost { background: #ffe3e3; color: #c92a2a; }
@@ -46,7 +46,6 @@ button { font: inherit; color: inherit; }
 .sketch-host canvas { display: block; }
 .sketch-host { pointer-events: none; }
 .overlay { overflow: visible; }
-.overlay .label { font: 600 18px Georgia, serif; fill: #2b2620; paint-order: stroke; stroke: #fffbeb; stroke-width: 3px; }
 .label-input { transform: translate(-50%, -50%); font: 600 18px Georgia, serif; padding: 2px 6px; border: 1px solid var(--accent); border-radius: 4px; width: 180px; text-align: center; }
 .sketch-error { position: absolute; left: 10px; bottom: 10px; right: 10px; padding: 8px 10px; background: #fff5f5; border: 1px solid #ffc9c9; color: #c92a2a; border-radius: 6px; font: 12px ui-monospace, monospace; white-space: pre-wrap; max-height: 40%; overflow: auto; }
 

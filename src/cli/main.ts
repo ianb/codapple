@@ -28,7 +28,6 @@ import {
   newId,
   readInfo,
   readJournal,
-  readPaint,
   readThreads,
 } from "../node/work.js";
 
@@ -36,12 +35,15 @@ export const USAGE = `usage: codapple <command> [args] [options]
 
 Messages are text with marks inline: "a castle {point 300,200} with a road {path 300,200 420,260}".
 Marks: {point x,y} {path x,y x,y …} {area x,y x,y x,y …} {arrow x,y x,y}; a picture: {image assets/x.png}.
+The person's paint is in their messages too: {paint <layer> <size>px x,y …} (or {erase …}) strokes and
+{label x,y Name} names; [n]{…} … {/n} is a span (words said while that stroke was drawn).
 The general chat is the thread "chat": answer it like any other (say --thread chat, then done chat).
 
 the agent's:
   wait [--timeout s]            block until a thread is open; print each open one as a JSON line, then exit
-  read [--json]                 the work: intention, guidance, paint, threads not resolved, recent history
+  read [--json]                 the work: intention, guidance, threads not resolved, recent history
   thread <id> [--full]          one thread in full
+  strokes <thread>              the thread's strokes and labels in full, as JSON to copy into the sketch
   claim <thread>                open -> working
   say <text> [--thread t]       a message (in a thread, or a new one of the agent's own)
   show <png> [--thread t] [--caption c]   a picture in a thread (copied into assets/)
@@ -50,9 +52,9 @@ the agent's:
   release <thread>              working -> open: you are stopping without finishing it
   decline <thread> <text>       say why, then -> declined
   progress <text> [--thread t]  what you are doing now (shown live)
-  render [--thread t] [--paint] [--out dir]
+  render [--thread t] [--out dir]
                                 render the sketch with dapple; prints the frame's path. --thread draws that
-                                thread's marks over it, numbered as the person sees them; --paint adds their paint
+                                thread's marks (strokes too) over it, numbered as the person sees them
 
 the person's (the page does these):
   init <dir> [--kind map|picture] [--title t] [--intention text] [--size WxH]
@@ -143,29 +145,28 @@ async function wait(dir: string, timeoutS: number | undefined): Promise<void> {
   });
 }
 
-function summarizePaint(dir: string): string[] {
-  const paint = readPaint(dir);
-  const lines: string[] = [];
-  for (const [layer, strokes] of Object.entries(paint.layers)) {
-    if (strokes.length === 0) continue;
-    const pts = strokes.filter((s) => s.erase !== true).flatMap((s) => s.points);
-    if (pts.length === 0) continue;
-    const xs = pts.map((p) => p[0]);
-    const ys = pts.map((p) => p[1]);
-    const erases = strokes.filter((s) => s.erase === true).length;
-    lines.push(
-      `  ${layer}: ${strokes.length} stroke${strokes.length === 1 ? "" : "s"}${erases > 0 ? ` (${erases} erasing)` : ""}, within ${Math.round(Math.min(...xs))},${Math.round(Math.min(...ys))}..${Math.round(Math.max(...xs))},${Math.round(Math.max(...ys))}`,
-    );
-  }
-  for (const l of paint.labels) lines.push(`  label "${l.text}" at ${l.at.map(Math.round).join(",")}${l.area ? ` naming an area of ${l.area.length} points` : ""}`);
-  return lines.length === 0 ? ["  (nothing painted yet)"] : lines;
+/**
+ * A thread's strokes and labels in full, numbered as the person sees them:
+ * what the agent copies into its sketch's data. Erasing strokes say "none of
+ * this layer here".
+ */
+export function strokesOf(t: Thread): unknown[] {
+  const numbers = markNumbers(t.messages);
+  return t.messages.flatMap((m) =>
+    m.marks.flatMap((k): unknown[] => {
+      const n = numbers.get(k.id);
+      if (k.shape.kind === "paint") return [{ n, message: m.id, layer: k.shape.layer, size: k.shape.size, ...(k.shape.erase === true ? { erase: true } : {}), points: k.shape.points }];
+      if (k.shape.kind === "label") return [{ n, message: m.id, label: k.shape.text, at: k.shape.at }];
+      return [];
+    }),
+  );
 }
 
 function read(dir: string, json: boolean): void {
   const info = readInfo(dir);
   const all = [...readThreads(dir).values()];
   if (json) {
-    console.log(JSON.stringify({ dir, info, paint: readPaint(dir), threads: all.filter((t) => t.state !== "resolved"), history: history(dir, 20) }, null, 2));
+    console.log(JSON.stringify({ dir, info, threads: all.filter((t) => t.state !== "resolved"), history: history(dir, 20) }, null, 2));
     return;
   }
   const kind = kindOf(info.kind);
@@ -173,11 +174,10 @@ function read(dir: string, json: boolean): void {
   console.log(`"${info.title}", a ${kind.title.toLowerCase()}, ${info.width}x${info.height} (work units; x right, y down)`);
   console.log(`intention: ${info.intention || "(none given)"}`);
   console.log(`\nguidance: ${kind.guidance}`);
-  console.log(`\npaint (${kind.base.label} under everything; layers ${kind.layers.map((l) => l.id).join(", ")}):`);
-  for (const l of summarizePaint(dir)) console.log(l);
-  console.log(`\nfiles: ${SKETCH_FILE} is yours to write (a dapple TEA sketch); it imports ./paint-tea.js (generated from the paint; never edit).`);
+  console.log(`\npaint layers (${kind.base.label} under everything): ${kind.layers.map((l) => l.id).join(", ")}. Strokes come in messages; codapple strokes <thread> prints them in full.`);
+  console.log(`\nfiles: ${SKETCH_FILE} is yours to write (a dapple TEA sketch): copy the strokes and labels you keep into its data.`);
   console.log(`dapple's docs (how to draw): ${dappleDocs()} (read start.md whole first; its index names the topic files)`);
-  console.log(`render it: codapple render, then look at the PNG it prints; codapple render --thread <t> --paint shows the person's marks and paint over it.`);
+  console.log(`render it: codapple render, then look at the PNG it prints; codapple render --thread <t> shows a thread's marks and strokes over it.`);
   const live = all.filter((t) => t.state !== "resolved");
   console.log(`\nthreads not resolved: ${live.length}`);
   for (const t of live) printThread(t, false);
@@ -200,11 +200,11 @@ export function dappleBin(): string {
 
 /**
  * Render the work's sketch with dapple; returns the last frame's path. With a
- * thread, its marks are drawn over the render (and with `paint`, the person's
- * paint too), numbered as the page shows them.
+ * thread, its marks (strokes and labels too) are drawn over the render,
+ * numbered as the page shows them.
  */
-export function render(dir: string, opts: { out?: string; thread?: Thread; paint?: boolean } = {}): { frame: string; transcript: string; ok: boolean; output: string } {
-  const overlay = opts.thread !== undefined || opts.paint === true;
+export function render(dir: string, opts: { out?: string; thread?: Thread } = {}): { frame: string; transcript: string; ok: boolean; output: string } {
+  const overlay = opts.thread !== undefined;
   const dapple = (entry: string, outDir: string, typecheck: boolean): { frame: string; transcript: string; ok: boolean; output: string } => {
     const run = spawnSync(process.execPath, [dappleBin(), "run", entry, "--out", outDir, "--frames", "1", ...(typecheck ? [] : ["--no-typecheck"])], { encoding: "utf8" });
     const frames = existsSync(outDir) ? readdirSync(outDir).filter((f) => f.endsWith(".png")).sort() : [];
@@ -216,7 +216,7 @@ export function render(dir: string, opts: { out?: string; thread?: Thread; paint
   // The overlay: a temporary wrapper sketch, private to this render, importing the work's sketch.
   const tmp = localDir(dir, "overlay", newId("o"));
   const entry = join(tmp, "overlay-tea.ts");
-  writeFileSync(entry, overlaySketch({ marks: opts.thread === undefined ? [] : shownMarks(opts.thread), paint: opts.paint === true ? readPaint(dir) : null, kind: kindOf(readInfo(dir).kind) }));
+  writeFileSync(entry, overlaySketch({ marks: opts.thread === undefined ? [] : shownMarks(opts.thread), kind: kindOf(readInfo(dir).kind) }));
   try {
     return dapple(entry, resolve(opts.out ?? join(localDir(dir, "render"), "marked")), false);
   } finally {
@@ -248,7 +248,6 @@ export async function main(argv: string[]): Promise<void> {
       out: { type: "string" },
       json: { type: "boolean" },
       full: { type: "boolean" },
-      paint: { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -277,6 +276,9 @@ export async function main(argv: string[]): Promise<void> {
       return;
     case "thread":
       return printThread(findThread(dir, need(args, 1, "a thread id")[0]!), v.full === true);
+    case "strokes":
+      // One stroke per line, so a part of it is easy to take.
+      return console.log(`[\n${strokesOf(findThread(dir, need(args, 1, "a thread id")[0]!)).map((x) => `  ${JSON.stringify(x)}`).join(",\n")}\n]`);
     case "claim":
       return act(dir, need(args, 1, "a thread id")[0]!, "claim", "agent", "");
     case "ask": {
@@ -334,7 +336,7 @@ export async function main(argv: string[]): Promise<void> {
       appendEntry(dir, { type: "progress", by: "agent", text: need(args, 1, "text").join(" "), ...(v.thread === undefined ? {} : { thread: v.thread }) });
       return;
     case "render": {
-      const r = render(dir, { ...(v.out === undefined ? {} : { out: v.out }), ...(v.thread === undefined ? {} : { thread: findThread(dir, v.thread) }), paint: v.paint === true });
+      const r = render(dir, { ...(v.out === undefined ? {} : { out: v.out }), ...(v.thread === undefined ? {} : { thread: findThread(dir, v.thread) }) });
       if (!r.ok) {
         console.error(r.output);
         process.exitCode = 1;

@@ -1,6 +1,6 @@
 // codapple serve: the local server for one work. It serves the page, pushes
 // every change in the work's folder to it over one EventSource, takes the
-// page's paint, messages and recordings, bundles the agent's sketch for the
+// page's messages (strokes and all) and recordings, bundles the agent's sketch for the
 // page to run, and runs an agent adapter (agents.ts). The folder stays the
 // truth: the CLI and the agent can change it at any time, and the watcher
 // passes the change on.
@@ -14,13 +14,11 @@ import { parseArgs } from "node:util";
 import { randomBytes } from "node:crypto";
 import type { Entry, MessageEntry } from "../shared/journal.js";
 import { CHAT_THREAD, parseJournal, replyAction, threads, transition } from "../shared/journal.js";
-import type { AgentStatus, ClientLogRecord, PostAction, PostMessage, PostPaint, ServerEvent, SketchState, WorkSnapshot } from "../shared/protocol.js";
-import { paintSummary } from "../shared/work.js";
+import type { AgentStatus, ClientLogRecord, PostAction, PostMessage, ServerEvent, SketchState, WorkSnapshot } from "../shared/protocol.js";
 import {
   JOURNAL_FILE,
   SKETCH_FILE,
   appendEntry,
-  PERSON_PATHS,
   commitPaths,
   journalAt,
   findWork,
@@ -31,9 +29,6 @@ import {
   newId,
   readInfo,
   readJournal,
-  readPaint,
-  writePaint,
-  fileAt,
   codeAt,
 } from "../node/work.js";
 import { kindOf } from "../shared/kinds.js";
@@ -274,7 +269,7 @@ export async function serve(opts: ServeOptions): Promise<Served> {
 
   // --- requests --------------------------------------------------------------
   const workId = createHash("sha256").update(dir).digest("hex").slice(0, 12);
-  const snapshot = (): WorkSnapshot => ({ id: workId, info: readInfo(dir), paint: readPaint(dir), entries: readJournal(dir), history: history(dir), sketch, agent: agentStatus });
+  const snapshot = (): WorkSnapshot => ({ id: workId, info: readInfo(dir), entries: readJournal(dir), history: history(dir), sketch, agent: agentStatus });
 
   const routes = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -309,29 +304,15 @@ export async function serve(opts: ServeOptions): Promise<Served> {
     if (method === "GET" && path === "/api/work") return send(res, 200, snapshot());
     if (method === "GET" && path === "/api/kind") return send(res, 200, kindOf(readInfo(dir).kind));
     if (method === "GET" && path.startsWith("/api/at/")) {
-      // The work as of a commit: its paint and journal, for stepping through history.
+      // The work as of a commit: its journal and drawing, for stepping through history.
       const sha = path.slice("/api/at/".length);
       if (!/^[0-9a-f]{4,40}$/.test(sha)) throw new HttpError(400, "not a commit");
-      const paint = fileAt(dir, sha, "paint/paint.json");
-      return send(res, 200, { paint: paint === null ? null : JSON.parse(paint), entries: journalAt(dir, sha), sketch: await sketchAt(sha) });
+      return send(res, 200, { entries: journalAt(dir, sha), sketch: await sketchAt(sha) });
     }
     if (method === "GET" && path.startsWith("/assets/")) {
       const file = normalize(join(dir, decodeURIComponent(path)));
       if (!file.startsWith(join(dir, "assets")) || !existsSync(file)) throw new HttpError(404, "no such asset");
       return send(res, 200, readFileSync(file), TYPES[extname(file)] ?? "application/octet-stream");
-    }
-    if (method === "POST" && path === "/api/paint") {
-      const { paint } = await json<PostPaint>(req);
-      const before = readPaint(dir);
-      const summary = paintSummary(before, paint);
-      if (summary === "no change") return send(res, 200, { commit: headCommit(dir), summary });
-      writePaint(dir, paint);
-      const commit = commitPaths(dir, `paint: ${summary}`, PERSON_PATHS);
-      appendEntry(dir, { type: "paint", by: "person", summary }, { commit });
-      log.info("paint.saved", { summary, commit });
-      broadcast({ type: "paint", paint, history: history(dir) });
-      readNewEntries();
-      return send(res, 200, { commit, summary });
     }
     if (method === "POST" && path === "/api/message") {
       const post = await json<PostMessage>(req);

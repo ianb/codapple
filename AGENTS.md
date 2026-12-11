@@ -1,7 +1,7 @@
 # Working in codapple
 
-Codapple is an editor where a person paints rough intent and talks (or types)
-with pointing marks inside what they say, and an agent draws the picture as a
+Codapple is an editor where a person talks (or types) with rough paint
+strokes and pointing marks inside what they say, and an agent draws the picture as a
 [dapple](https://github.com/ianb/dapple) sketch and answers. Read
 [DESIGN.md](DESIGN.md) for the model; this file is the development loop.
 
@@ -13,7 +13,7 @@ Commands run from this repository's root. Node 24, pnpm, and a dapple clone at
 - `pnpm dev` serves `works/dev` (made if missing) at http://localhost:5310/
   with the mock agent off (`--agent external`). The server restarts when
   `src/` changes (`node --watch`); the page's code rebuilds in memory and open
-  pages reload, keeping their state (tools, view, unsaved paint, a half-written
+  pages reload, keeping their state (tools, view, a half-written
   message) through sessionStorage. Add `-- --agent mock` for the scripted agent.
 - Look at the page headless, never in the person's browser:
   `node bin/codapple.js dev shot [--script steps.json] [--out x.png]`. Steps
@@ -26,7 +26,7 @@ Commands run from this repository's root. Node 24, pnpm, and a dapple clone at
   [--upto seq] [--out x.png]` folds that log through `update` in Node and can
   show the result in a headless page: the exact state, re-rendered.
 - Server, page and agent logs: `codapple dev logs server|client|agent`.
-- `codapple dev demo <dir>` makes a work with sample paint and a request.
+- `codapple dev demo <dir>` makes a work whose first message holds sample paint, and a request.
 
 ## Tests
 
@@ -48,7 +48,7 @@ arrives on msgs, ids come from the session and a counter).
 - `src/shared/`: the journal (messages, marks, threads, lifecycle), markup
   (`{point x,y}` inline), kinds (map, picture), the server/page protocol,
   voice interleaving.
-- `src/node/work.ts`: a work folder on disk (git, journal, paint, paint-tea.ts).
+- `src/node/work.ts`: a work folder on disk (git, journal, the starter sketch).
 - `src/cli/`: the `codapple` command (agent and person sides) and `dev` tools.
 - `src/server/`: `codapple serve` (events, bundling, watching, agents,
   transcription, logs).

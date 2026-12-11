@@ -1,10 +1,19 @@
-// The picture's starter sketch: a plain base renderer for the person's paint.
-// The agent rewrites this file to draw the map the conversation asks for; it
-// reads the paint from ./paint-tea.js, which codapple regenerates on every
-// paint save (never edit that file).
+// The picture's starter sketch: draws the person's rough strokes and names as
+// they are, until the agent makes the real picture. The person's paint is not a
+// saved layer: strokes and labels arrive in messages, and the agent copies what
+// it keeps into this file's data (`codapple strokes <thread>` prints a
+// thread's strokes ready to paste), then rewrites the drawing.
 import type { DeepReadonly, Drawing, Msg, RootDrawing, Style, Util, View } from "@ianb/dapple";
-import { LABELS, LAYERS, WORK } from "./paint-tea.js";
-import type { Stroke } from "./paint-tea.js";
+
+type Vec2 = [number, number];
+type Stroke = { size: number; points: Vec2[]; erase?: boolean };
+type Label = { text: string; at: Vec2 };
+
+const WORK = { width: 1000, height: 750 };
+/** The person's strokes by layer, copied in from their messages. */
+const LAYERS: Record<string, Stroke[]> = {};
+/** Names to letter on the picture, from their label marks. */
+const LABELS: Label[] = [];
 
 export const canvas = { width: WORK.width, height: WORK.height };
 

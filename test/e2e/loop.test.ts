@@ -80,18 +80,20 @@ test("paint, point and type; the mock agent answers; the drawing updates", async
   const [t] = await threadStates(page);
   assert.equal(t?.state, "done");
 
-  // On disk: the paint was committed before the message, and done committed the agent's sketch change.
+  // On disk: painting made no commit (the stroke is in the message), and done committed the agent's sketch change.
   const log = execFileSync("git", ["log", "--format=%s"], { cwd: work, encoding: "utf8" }).trim().split("\n");
+  assert.deepEqual(log.length, 2, log.join("\n"));
   assert.match(log.at(-1)!, /^init/);
-  assert.ok(log.some((s) => /^paint: 1 land stroke/.test(s)), log.join("\n"));
   assert.match(log[0]!, /^captioned the picture/);
-  const journal = readFileSync(join(work, "journal.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { type: string; parts?: unknown[]; marks?: unknown[] });
+  const journal = readFileSync(join(work, "journal.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { type: string; parts?: unknown[]; marks?: { shape: { kind: string; layer?: string } }[] });
+  assert.ok(!journal.some((e) => e.type === "paint"));
   const message = journal.find((e) => e.type === "message")!;
+  // The stroke went in first, at the end; the point went in at the caret, after "A castle".
   assert.deepEqual(
-    (message.parts as { text?: string; mark?: string }[]).map((p) => (p.text !== undefined ? p.text.trim() : "mark")),
-    ["A castle", "mark", "on the hill"],
+    (message.parts as { text?: string; mark?: string }[]).map((p) => (p.text !== undefined ? p.text.trim() : "mark")).filter((x) => x !== ""),
+    ["A castle", "mark", "on the hill", "mark"],
   );
-  assert.equal(message.marks?.length, 1);
+  assert.deepEqual(message.marks?.map((k) => `${k.shape.kind}${k.shape.layer === undefined ? "" : ` ${k.shape.layer}`}`), ["paint land", "point"]);
 
   // The page rebuilt the sketch the agent changed.
   await page.waitForFunction((v) => (window as unknown as { codapple: { model: () => { work: { sketch: { version: string } } } } }).codapple.model().work.sketch.version !== v, firstVersion);

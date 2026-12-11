@@ -6,7 +6,7 @@ import { useEffect, useRef } from "preact/hooks";
 import type { Entry, Mark, MessageEntry, Part, Shape, Thread, Vec2 } from "../../shared/journal.js";
 import { CHAT_THREAD, markNumbers, threads as foldThreads } from "../../shared/journal.js";
 import type { LayerDef } from "../../shared/kinds.js";
-import type { Paint, Stroke } from "../../shared/work.js";
+import type { Stroke } from "../../shared/work.js";
 import type { Dispatch } from "../tea.js";
 import type { Model, Msg, Past, Segment, Tool } from "./model.js";
 import type { Commit } from "../../shared/protocol.js";
@@ -28,6 +28,7 @@ function composerMarkNumbers(m: Model, start: number): Map<string, number> {
 function chipName(shape: Shape | undefined): string {
   if (shape === undefined) return "mark";
   if (shape.kind === "paint") return shape.erase === true ? `erase ${shape.layer}` : shape.layer;
+  if (shape.kind === "label") return `“${shape.text}”`;
   return shape.kind;
 }
 
@@ -90,16 +91,30 @@ function shapeEl(shape: Shape, color: string, label: string, key: string, scale:
         </g>
       );
     case "paint": {
-      // The stroke itself is in the paint; the mark outlines where it went, so it reads as this message's.
+      // The stroke is drawn with its layer's paint; here its number, and an erasing stroke's outline (it has nothing to cut on the drawing).
       const first = shape.points[0]!;
+      const dash = `${4 / scale} ${3 / scale}`;
       return (
         <g key={key} data-mark={key}>
-          {shape.points.length === 1 ? (
-            <circle cx={first[0]} cy={first[1]} r={shape.size / 2} fill="none" stroke={color} stroke-width={w} stroke-dasharray={`${4 / scale} ${3 / scale}`} />
-          ) : (
-            <polyline points={pts(shape.points)} fill="none" stroke={color} stroke-opacity={0.35} stroke-width={shape.size} stroke-linecap="round" stroke-linejoin="round" />
-          )}
+          {shape.erase === true &&
+            (shape.points.length === 1 ? (
+              <circle cx={first[0]} cy={first[1]} r={shape.size / 2} fill="none" stroke={color} stroke-width={w} stroke-dasharray={dash} />
+            ) : (
+              <polyline points={pts(shape.points)} fill="none" stroke={color} stroke-width={w} stroke-dasharray={dash} stroke-linecap="round" stroke-linejoin="round" />
+            ))}
           {badge(first)}
+        </g>
+      );
+    }
+    case "label": {
+      // A tag beside its number: a name to letter there, not the lettering itself.
+      const fs = 13 / scale;
+      return (
+        <g key={key} data-mark={key}>
+          {badge(shape.at)}
+          <text x={shape.at[0] + r + 4 / scale} y={shape.at[1]} dominant-baseline="central" font-size={fs} font-weight="600" fill={color} stroke="white" stroke-width={3 / scale} paint-order="stroke">
+            “{shape.text}”
+          </text>
         </g>
       );
     }
@@ -124,7 +139,7 @@ function shapeEl(shape: Shape, color: string, label: string, key: string, scale:
   }
 }
 
-function Stage({ m, d, paint, shownMarks }: { m: Model; d: D; paint: Paint; shownMarks: { mark: Mark; n: number; color: string }[] }): JSX.Element {
+function Stage({ m, d, shownMarks }: { m: Model; d: D; shownMarks: { mark: Mark; n: number; color: string }[] }): JSX.Element {
   const info = m.work!.info;
   const kind = m.kind!;
   const ref = useRef<HTMLDivElement>(null);
@@ -164,7 +179,11 @@ function Stage({ m, d, paint, shownMarks }: { m: Model; d: D; paint: Paint; show
   // In history, the drawing as of that commit (now's stays up until it loads); "" when that commit had none.
   const past = m.past;
   const shownSketch = past === null || past.sketch === undefined ? m.work!.sketch.version : past.sketch === null ? "" : past.sketch.version;
-  const guides = !m.layersShown.render ? 1 : past !== null ? 0 : tool.mode === "paint" || tool.mode === "label" ? m.layersShown.paint : 0;
+  // Strokes are marks in messages: the one being written and the focused thread's, drawn in their layers' colors.
+  const strokes = (layer: string): Stroke[] => [
+    ...shownMarks.flatMap(({ mark }) => (mark.shape.kind === "paint" && mark.shape.layer === layer ? [{ id: mark.id, size: mark.shape.size, points: mark.shape.points, ...(mark.shape.erase === true ? { erase: true } : {}) }] : [])),
+    ...(g?.kind === "paint" && g.layer === layer ? [g.stroke] : []),
+  ];
   const cursor = tool.mode === "pan" || g?.kind === "pan" ? "grab" : tool.mode === "label" ? "text" : "crosshair";
   return (
     <div class={`stage ${past !== null ? "past" : ""}`} ref={ref} style={{ cursor: past !== null ? "default" : cursor }} onPointerDown={pointer("down")} onPointerMove={pointer("move")} onPointerUp={pointer("up")} onPointerLeave={() => d({ type: "pointer", phase: "leave", x: 0, y: 0, t: now() })}>
@@ -172,18 +191,9 @@ function Stage({ m, d, paint, shownMarks }: { m: Model; d: D; paint: Paint; show
         <div class="base" style={{ background: kind.base.color }} />
         {m.layersShown.render && shownSketch !== "" && <SketchHost version={shownSketch} width={info.width} height={info.height} d={d} />}
         <svg class="overlay" width={info.width} height={info.height} viewBox={`0 0 ${info.width} ${info.height}`}>
-          {/* Over the drawing, the person's paint and labels are guides for painting: shown while a paint or label tool is in hand, out of the way otherwise. */}
-          <g class="paint" opacity={guides}>
-            {kind.layers.map((layer) => {
-              const strokes = [...(paint.layers[layer.id] ?? []), ...(g?.kind === "paint" && g.layer === layer.id ? [g.stroke] : [])];
-              return <LayerPaint key={layer.id} layer={layer} strokes={strokes} width={info.width} height={info.height} />;
-            })}
-          </g>
-          <g class="labels" opacity={guides}>
-            {paint.labels.map((l) => (
-              <text key={l.id} data-label={l.id} x={l.at[0]} y={l.at[1]} text-anchor="middle" dominant-baseline="central" class="label">
-                {l.text}
-              </text>
+          <g class="paint" opacity={m.layersShown.paint}>
+            {kind.layers.map((layer) => (
+              <LayerPaint key={layer.id} layer={layer} strokes={strokes(layer.id)} width={info.width} height={info.height} />
             ))}
           </g>
           <g class="marks">{shownMarks.map(({ mark, n, color }) => shapeEl(mark.shape, color, String(n), mark.id, scale))}</g>
@@ -283,10 +293,10 @@ function Toolbar({ m, d }: { m: Model; d: D }): JSX.Element {
       <div class="group">
         {btn({ mode: "pan" }, "✋ Pan", "Pan (or scroll; pinch or ⌘-scroll to zoom)")}
         <div class="row">
-          <button class="tool icon" title="Undo (⌘Z)" disabled={m.undo.length === 0} onClick={() => d({ type: "undo" })}>
+          <button class="tool icon" title="Undo the last stroke or mark in your message (⌘Z)" disabled={m.composer.marks.length === 0} onClick={() => d({ type: "undo" })}>
             ↶
           </button>
-          <button class="tool icon" title="Redo (⇧⌘Z)" disabled={m.redo.length === 0} onClick={() => d({ type: "redo" })}>
+          <button class="tool icon" title="Redo (⇧⌘Z)" disabled={m.redo.at(-1)?.after !== m.composer} onClick={() => d({ type: "redo" })}>
             ↷
           </button>
           <button class="tool icon" title="Reset view" onClick={() => d({ type: "viewReset" })}>
@@ -461,7 +471,7 @@ function Composer({ m, d }: { m: Model; d: D }): JSX.Element {
         )}
       </div>
       <div class="actions">
-        <span class="hint">{rec?.state === "recording" ? "talk, and paint or point as you go" : "type, and use the Point-at tools to put marks in your message"}</span>
+        <span class="hint">{rec?.state === "recording" ? "talk, and paint or point as you go" : "paint, label and point: each goes in your message; send when it is ready"}</span>
         {rec === null ? (
           <button class="mic" title="Talk and point" onClick={() => d({ type: "voiceStart", t: now() })}>
             🎙 talk
@@ -584,14 +594,12 @@ function Scrubber({ m, past, d }: { m: Model; past: Past; d: D }): JSX.Element {
 
 function TopBar({ m, d }: { m: Model; d: D }): JSX.Element {
   const w = m.work!;
-  const saving = m.saving ? "saving…" : m.paintChangedAt !== null ? "unsaved" : "saved";
   return (
     <div class="topbar">
       <span class="title">{w.info.title}</span>
       <span class="kind">{m.kind?.title}</span>
       {/* The page's link to the server: said only when it is down (it reconnects by itself). */}
       {m.connection !== "live" && <span class={`conn ${m.connection}`} title="The page lost its link to the codapple server (often a restart); it reconnects by itself">{m.connection === "lost" ? "reconnecting…" : "connecting…"}</span>}
-      <span class="saved">{saving}</span>
       {m.past === null ? (
         <button class="history-enter" title="Step back through the work's history (←)" onClick={() => d({ type: "historyStep", delta: 1 })}>
           ⟲ history
@@ -618,7 +626,6 @@ function TopBar({ m, d }: { m: Model; d: D }): JSX.Element {
 export function view(m: Model, d: D): JSX.Element {
   if (m.work === null || m.kind === null) return <div class="loading">connecting… ({m.connection})</div>;
   const entries = m.past?.entries ?? m.work.entries;
-  const paint = m.past?.paint ?? m.paint;
   // Marks on the canvas: the composer's, and the focused thread's.
   const shown: { mark: Mark; n: number; color: string }[] = [];
   // Numbers run across a thread, and a reply's marks go on from its thread's.
@@ -642,7 +649,7 @@ export function view(m: Model, d: D): JSX.Element {
         <div class={m.past !== null ? "resting" : "toolbar-wrap"}>
           <Toolbar m={m} d={d} />
         </div>
-        <Stage m={m} d={d} paint={paint} shownMarks={shown} />
+        <Stage m={m} d={d} shownMarks={shown} />
         <Conversation m={m} d={d} entries={entries} />
       </div>
     </div>

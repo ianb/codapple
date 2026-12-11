@@ -2,7 +2,7 @@
 // over one EventSource (`GET /events`); the page sends requests as JSON POSTs.
 // Shared so both sides type-check against the same shapes.
 import type { Entry, Mark, Part, Speech } from "./journal.js";
-import type { Paint, WorkInfo } from "./work.js";
+import type { WorkInfo } from "./work.js";
 
 export type Commit = { sha: string; at: string; subject: string };
 
@@ -21,7 +21,6 @@ export type WorkSnapshot = {
   /** Which work this is (a hash of its folder): state a page kept for another work is dropped. */
   id: string;
   info: WorkInfo;
-  paint: Paint;
   entries: Entry[];
   history: Commit[];
   sketch: SketchState;
@@ -32,7 +31,6 @@ export type ServerEvent =
   | { type: "hello"; build: string; work: WorkSnapshot }
   /** New journal entries; `from` is the index of the first, so a page that already has some skips them. */
   | { type: "entries"; from: number; entries: Entry[] }
-  | { type: "paint"; paint: Paint; history: Commit[] }
   | { type: "history"; history: Commit[] }
   | { type: "sketch"; sketch: SketchState }
   | { type: "agent"; agent: AgentStatus }
@@ -42,7 +40,6 @@ export type ServerEvent =
   | { type: "dev-request"; id: string; what: "state" | "log" };
 
 export type PostMessage = { thread?: string; parts: Part[]; marks: Mark[]; speech?: Speech };
-export type PostPaint = { paint: Paint };
 export type PostAction = { thread: string; action: "accept" | "close" };
 
 /** One word of a transcript with its time in ms from the recording's start. */

@@ -18,8 +18,15 @@ export type Shape =
   | { kind: "path"; points: Vec2[] }
   | { kind: "area"; points: Vec2[] }
   | { kind: "arrow"; from: Vec2; to: Vec2 }
-  /** A brush stroke painted while talking: it is in the paint too (`stroke` is its id there); `erase` when it rubbed out. */
-  | { kind: "paint"; layer: string; size: number; points: Vec2[]; erase?: boolean; stroke?: string };
+  /**
+   * A brush stroke on one of the kind's layers: rough intent ("mountains
+   * here"). Strokes are part of the message they were painted into, not a
+   * saved layer; the agent puts what they mean into its sketch. `erase`: the
+   * person rubbed out this layer here ("no mountains here").
+   */
+  | { kind: "paint"; layer: string; size: number; points: Vec2[]; erase?: boolean }
+  /** A name to letter on the picture at a place ("call this Varrow"). */
+  | { kind: "label"; at: Vec2; text: string };
 
 /**
  * A mark: a shape, and, while it waits in a recording, when it was made: `t`
@@ -68,7 +75,7 @@ export type StateEntry = Base & { type: "state"; thread: string; by: Who; action
 /** What the agent is doing now; shown live, not kept in a thread. */
 export type ProgressEntry = Base & { type: "progress"; by: "agent"; text: string; thread?: string };
 
-/** The person's paint was committed (`commit` is that commit). */
+/** The person's paint was committed (`commit` is that commit). Older works only: paint is now part of messages. */
 export type PaintEntry = Base & { type: "paint"; by: "person"; summary: string };
 
 export type Entry = MessageEntry | StateEntry | ProgressEntry | PaintEntry;

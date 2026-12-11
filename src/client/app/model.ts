@@ -5,10 +5,10 @@
 import type { Entry, Mark, Part, Shape, Vec2 } from "../../shared/journal.js";
 import type { Kind } from "../../shared/kinds.js";
 import type { ServerEvent, SketchState, TranscribeResult, WorkSnapshot } from "../../shared/protocol.js";
-import type { Paint, Stroke } from "../../shared/work.js";
+import type { Stroke } from "../../shared/work.js";
 
-/** The shapes the Point-at tools make (a paint mark comes from painting while talking). */
-export type MarkShape = Exclude<Shape["kind"], "paint">;
+/** The shapes the Point-at tools make (paint and label marks come from the paint and label tools). */
+export type MarkShape = Exclude<Shape["kind"], "paint" | "label">;
 
 export type Tool =
   | { mode: "paint"; layer: string; erase: boolean }
@@ -48,7 +48,7 @@ export type Composer = {
 
 /** A drag in progress on the canvas. */
 export type Gesture =
-  /** `t` is when the stroke began (page clock), for a stroke painted while talking. */
+  /** `t` is when the stroke began (page clock): while talking it places the stroke among the words. */
   | { kind: "paint"; stroke: Stroke; layer: string; t: number }
   | { kind: "mark"; shape: MarkShape; points: Vec2[]; t: number }
   /** `from` is in screen pixels: a pan moves the view by the pointer's screen travel. */
@@ -62,14 +62,11 @@ export type Model = {
   build: string | null;
   work: WorkSnapshot | null;
   kind: Kind | null;
-  /** The paint as the person has it now; saved after a pause (`savedPaint` is the server's). */
-  paint: Paint;
-  savedPaint: Paint;
-  undo: Paint[];
-  redo: Paint[];
-  /** Page-clock ms of the last paint change, for the save debounce. */
-  paintChangedAt: number | null;
-  saving: boolean;
+  /**
+   * Redo for the composer's marks: undo takes the newest mark out of the
+   * message; redo puts it back, while the message is as undo left it (`after`).
+   */
+  redo: { before: Composer; after: Composer }[];
   tool: Tool;
   /** Brush diameter per layer. */
   sizes: Record<string, number>;
@@ -92,8 +89,8 @@ export type Model = {
   focus: string | null;
   /** A commit being looked at instead of now (see Past). */
   past: Past | null;
-  /** A label being written at a point. */
-  labelDraft: { at: Vec2; text: string; id: string | null } | null;
+  /** A label being written at a point; done, it is a label mark in the message. */
+  labelDraft: { at: Vec2; text: string } | null;
   toast: string | null;
   /** Requests in flight, by id, and what to do with the answer. */
   pending: Record<string, PendingKind>;
@@ -104,18 +101,17 @@ export type Model = {
 };
 
 /**
- * History: the work as of a commit, instead of now. Paint and conversation come
+ * History: the work as of a commit, instead of now. The conversation comes
  * from the commit, and the drawing is the sketch as it was then (`sketch`:
  * undefined while it loads, null when that commit had none).
  */
 export type Past = {
   sha: string;
-  paint: Paint | null;
   entries: Entry[];
   sketch?: SketchState | null;
 };
 
-export type PendingKind = "paint" | "message" | "transcribe" | "accept" | "at";
+export type PendingKind = "message" | "transcribe" | "accept" | "at";
 
 export type Msg =
   | { type: "server"; event: ServerEvent }
@@ -123,7 +119,6 @@ export type Msg =
   /** x, y are screen pixels from the stage's top left; update turns them into work units with the model's view. */
   | { type: "pointer"; phase: "down" | "move" | "up" | "leave"; x: number; y: number; t: number; button?: number; shift?: boolean }
   | { type: "wheel"; x: number; y: number; dy: number; zoom: boolean; dx: number }
-  | { type: "tick"; t: number }
   | { type: "tool"; tool: Tool }
   | { type: "size"; layer: string; size: number }
   | { type: "undo" }
@@ -152,8 +147,6 @@ export type Msg =
   /** `at`, when given, names the draft meant: a blur that comes after a click opened another draft does not commit the new one. */
   | { type: "labelCommit"; at?: Vec2 }
   | { type: "labelCancel" }
-  | { type: "labelEdit"; id: string }
-  | { type: "labelDelete"; id: string }
   | { type: "historyAt"; sha: string | null }
   /** One commit older (+1) or newer (-1); from now, older steps into history. Newer than the newest stays: back to now is its own act. */
   | { type: "historyStep"; delta: 1 | -1 }
@@ -183,12 +176,7 @@ export function initModel(flags: Flags): Model {
     build: null,
     work: null,
     kind: null,
-    paint: { layers: {}, labels: [] },
-    savedPaint: { layers: {}, labels: [] },
-    undo: [],
     redo: [],
-    paintChangedAt: null,
-    saving: false,
     tool: { mode: "paint", layer: "land", erase: false },
     sizes: {},
     gesture: null,
@@ -196,7 +184,7 @@ export function initModel(flags: Flags): Model {
     view: { x: 0, y: 0, scale: 1 },
     stage: null,
     fitted: true,
-    layersShown: { paint: 0.3, render: true },
+    layersShown: { paint: 0.6, render: true },
     composer: EMPTY_COMPOSER,
     panel: "threads",
     workId: null,
@@ -218,5 +206,5 @@ export function composerParts(c: Composer): Part[] {
 
 /** The parts of the model a page keeps across a reload (the work itself comes again from the server). */
 export function persisted(m: Model): Partial<Model> {
-  return { seq: m.seq, tool: m.tool, sizes: m.sizes, view: m.view, fitted: m.fitted, layersShown: m.layersShown, composer: { ...m.composer, recording: null, marks: m.composer.marks.filter((k) => m.composer.segments.some((s) => "mark" in s && s.mark === k.id)) }, workId: m.workId, focus: m.focus, panel: m.panel, paint: m.paint, paintChangedAt: m.paintChangedAt };
+  return { seq: m.seq, tool: m.tool, sizes: m.sizes, view: m.view, fitted: m.fitted, layersShown: m.layersShown, composer: { ...m.composer, recording: null, marks: m.composer.marks.filter((k) => m.composer.segments.some((s) => "mark" in s && s.mark === k.id)) }, workId: m.workId, focus: m.focus, panel: m.panel };
 }

@@ -6,13 +6,11 @@ import type { Mark, Shape, Vec2 } from "../../shared/journal.js";
 import { CHAT_THREAD } from "../../shared/journal.js";
 import { KINDS } from "../../shared/kinds.js";
 import type { SketchState, TranscribeResult, WorkSnapshot } from "../../shared/protocol.js";
-import type { Paint, Stroke } from "../../shared/work.js";
+import type { Stroke } from "../../shared/work.js";
 import { interleave, spreadWords } from "../../shared/voice.js";
 import type { Composer, Effect, MarkShape, Model, Msg, Recording, Segment } from "./model.js";
 import { EMPTY_COMPOSER, composerParts } from "./model.js";
 
-/** Paint saves this long after the last stroke, so a burst of strokes is one commit. */
-export const SAVE_AFTER_MS = 1500;
 /** A press that moves less than this (screen px at scale 1) is a point, not a path. */
 const CLICK_SLOP = 5;
 const MIN_STEP = 2;
@@ -45,20 +43,6 @@ function withWork(m: Model, f: (w: WorkSnapshot) => WorkSnapshot): Model {
   return m.work === null ? m : { ...m, work: f(m.work) };
 }
 
-function setPaint(m: Model, paint: Paint, t: number): Result {
-  const next: Model = { ...m, paint, undo: [...m.undo.slice(-99), m.paint], redo: [], paintChangedAt: t };
-  return [next, [{ type: "later", ms: SAVE_AFTER_MS, msg: { type: "tick", t: t + SAVE_AFTER_MS } }]];
-}
-
-function savePaint(m: Model): Result {
-  if (m.paintChangedAt === null || m.saving) return [m, []];
-  const [id, m2] = fresh(m, "req");
-  return [
-    { ...m2, saving: true, paintChangedAt: null, pending: { ...m2.pending, [id]: "paint" } },
-    [{ type: "http", id, method: "POST", path: "/api/paint", body: { paint: m.paint } }],
-  ];
-}
-
 /** Add a mark to the composer; `t` and `end` are page-clock times of the gesture, kept relative to the recording while talking. */
 function addMark(m: Model, shape: Shape, t: number, end?: number): Result {
   const [id, m2] = fresh(m, "k");
@@ -89,11 +73,6 @@ function shapeOf(kind: MarkShape, points: Vec2[], slop: number): Shape {
   return { kind, points: points.map(round) };
 }
 
-function labelAt(m: Model, p: Vec2): string | null {
-  const hit = m.paint.labels.find((l) => dist(l.at, p) < 24 / m.view.scale);
-  return hit?.id ?? null;
-}
-
 export function update(m: Model, msg: Msg): Result {
   switch (msg.type) {
     case "server": {
@@ -102,21 +81,15 @@ export function update(m: Model, msg: Msg): Result {
         case "hello": {
           if (m.build !== null && e.build !== m.build) return [m, [{ type: "reload" }]];
           const kind = KINDS[e.work.info.kind] ?? null;
-          // Unsaved paint kept across a reload wins, if it was painted on this work; otherwise take the server's.
           const sameWork = m.workId === e.work.id;
-          const keepLocal = m.paintChangedAt !== null && sameWork;
           const tool = m.tool.mode === "paint" && kind !== null && !kind.layers.some((l) => l.id === (m.tool as { layer: string }).layer) ? { mode: "paint" as const, layer: kind.layers[0]!.id, erase: false } : m.tool;
-          const fresh = sameWork ? m : { ...m, composer: EMPTY_COMPOSER, focus: null, panel: "threads" as const, fitted: true };
-          const next: Model = refit({ ...fresh, workId: e.work.id, build: e.build, work: e.work, kind, tool, savedPaint: e.work.paint, paint: keepLocal ? m.paint : e.work.paint, paintChangedAt: keepLocal ? m.paintChangedAt : null, connection: "live" });
-          return keepLocal ? savePaint(next) : [next, []];
+          // A half-written message kept across a reload stays, if it was written on this work.
+          const fresh = sameWork ? m : { ...m, composer: EMPTY_COMPOSER, redo: [], focus: null, panel: "threads" as const, fitted: true };
+          return [refit({ ...fresh, workId: e.work.id, build: e.build, work: e.work, kind, tool, connection: "live" }), []];
         }
         case "entries":
           // Skip entries the page already has (the hello snapshot can hold some of them).
           return [withWork(m, (w) => ({ ...w, entries: [...w.entries, ...e.entries.slice(Math.max(0, w.entries.length - e.from))] })), []];
-        case "paint": {
-          const local = m.paintChangedAt !== null || m.saving;
-          return [withWork({ ...m, savedPaint: e.paint, paint: local ? m.paint : e.paint }, (w) => ({ ...w, paint: e.paint, history: e.history })), []];
-        }
         case "history":
           return [withWork(m, (w) => ({ ...w, history: e.history })), []];
         case "sketch":
@@ -159,9 +132,7 @@ export function update(m: Model, msg: Msg): Result {
               const [next, fx2] = update(kept, msg);
               return [next, [...fx, ...fx2]];
             }
-            const hit = labelAt(m, p);
-            const label = hit === null ? null : m.paint.labels.find((l) => l.id === hit)!;
-            return [{ ...m, labelDraft: label === null ? { at: round(p), text: "", id: null } : { at: label.at, text: label.text, id: label.id } }, []];
+            return [{ ...m, labelDraft: { at: round(p), text: "" } }, []];
           }
         }
         return [m, []];
@@ -191,14 +162,9 @@ export function update(m: Model, msg: Msg): Result {
         case "pan":
           return [done, []];
         case "paint": {
-          const layers = { ...done.paint.layers, [g.layer]: [...(done.paint.layers[g.layer] ?? []), g.stroke] };
-          const [painted, fx] = setPaint(done, { ...done.paint, layers }, msg.t);
-          if (painted.composer.recording?.state !== "recording") return [painted, fx];
-          // Painting while talking: the stroke is in the paint, and in the message as a mark spanning the words said while it was drawn.
+          // A stroke is part of the message being written: typed, it goes in at the caret; talking, among the words said while it was drawn.
           const s = g.stroke;
-          const shape: Shape = { kind: "paint", layer: g.layer, size: s.size, points: s.points, stroke: s.id, ...(s.erase === true ? { erase: true } : {}) };
-          const [marked, fx2] = addMark(painted, shape, g.t, msg.t);
-          return [marked, [...fx, ...fx2]];
+          return addMark(done, { kind: "paint", layer: g.layer, size: s.size, points: s.points, ...(s.erase === true ? { erase: true } : {}) }, g.t, msg.t);
         }
         case "mark":
           return addMark(done, shapeOf(g.shape, g.shape === "arrow" ? [g.points[0]!, ...g.points.slice(1), p] : [...g.points, p], CLICK_SLOP / m.view.scale), g.t, msg.t);
@@ -217,24 +183,25 @@ export function update(m: Model, msg: Msg): Result {
       return [{ ...m, fitted: false, view: { ...m.view, x: m.view.x - msg.dx, y: m.view.y - msg.dy } }, []];
     }
 
-    case "tick":
-      if (m.paintChangedAt !== null && msg.t - m.paintChangedAt >= SAVE_AFTER_MS) return savePaint(m);
-      return [m, []];
-
     case "tool":
       return [{ ...m, tool: msg.tool, labelDraft: null }, []];
     case "size":
       return [{ ...m, sizes: { ...m.sizes, [msg.layer]: msg.size } }, []];
     case "undo": {
-      const prev = m.undo.at(-1);
-      if (prev === undefined) return [m, []];
-      const next: Model = { ...m, paint: prev, undo: m.undo.slice(0, -1), redo: [...m.redo, m.paint], paintChangedAt: m.paintChangedAt ?? 0 };
-      return savePaintSoon(dropUnpainted(next));
+      // Takes the newest mark (stroke, label or pointing) out of the message being written.
+      const c = m.composer;
+      const last = c.marks.at(-1);
+      if (last === undefined) return [m, []];
+      const after = withoutMark(c, last.id);
+      return [{ ...m, composer: after, redo: [...m.redo, { before: c, after }] }, []];
     }
     case "redo": {
-      const nextPaint = m.redo.at(-1);
-      if (nextPaint === undefined) return [m, []];
-      return savePaintSoon({ ...m, paint: nextPaint, redo: m.redo.slice(0, -1), undo: [...m.undo, m.paint], paintChangedAt: m.paintChangedAt ?? 0 });
+      // Only while the message is as the undo left it; anything since clears the way back.
+      const top = m.redo.at(-1);
+      if (top === undefined) return [m, []];
+      if (top.after !== m.composer) return [{ ...m, redo: [] }, []];
+      // The exact message from before the undo (its own gen differs from now's, so the editable spans are made afresh).
+      return [{ ...m, composer: top.before, redo: m.redo.slice(0, -1) }, []];
     }
     case "show":
       return [{ ...m, layersShown: { paint: msg.paint ?? m.layersShown.paint, render: msg.render ?? m.layersShown.render } }, []];
@@ -247,10 +214,8 @@ export function update(m: Model, msg: Msg): Result {
       const segments = m.composer.segments.map((s, i) => (i === msg.index && "text" in s ? { text: msg.text } : s));
       return [{ ...m, composer: { ...m.composer, segments } }, []];
     }
-    case "composeRemoveMark": {
-      const segments = m.composer.segments.filter((s) => !(("mark" in s && s.mark === msg.mark) || ("end" in s && s.end === msg.mark)));
-      return [{ ...m, composer: { ...m.composer, segments: mergeText(segments), marks: m.composer.marks.filter((k) => k.id !== msg.mark), gen: m.composer.gen + 1 } }, []];
-    }
+    case "composeRemoveMark":
+      return [{ ...m, composer: withoutMark(m.composer, msg.mark) }, []];
     case "composeThread":
       return [{ ...m, composer: { ...m.composer, thread: msg.thread }, focus: msg.thread ?? m.focus }, []];
     case "send": {
@@ -258,13 +223,11 @@ export function update(m: Model, msg: Msg): Result {
       if (c.recording !== null) return [m, []];
       const parts = composerParts(c);
       if (parts.every((p) => "text" in p && p.text.trim() === "")) return [m, []];
-      // Save paint first, so the message's commit holds the paint it talks about.
-      const [m1, saveFx] = m.paintChangedAt !== null ? savePaint(m) : [m, []];
-      const [id, m2] = fresh(m1, "req");
+      const [id, m2] = fresh(m, "req");
       const body = { ...(c.thread === null ? {} : { thread: c.thread }), parts, marks: c.marks, ...(c.speech === null ? {} : { speech: c.speech }) };
       return [
-        { ...m2, composer: { ...EMPTY_COMPOSER, thread: c.thread, gen: c.gen + 1 }, pending: { ...m2.pending, [id]: "message" }, unsent: { ...m2.unsent, [id]: c } },
-        [...saveFx, { type: "http", id, method: "POST", path: "/api/message", body }],
+        { ...m2, composer: { ...EMPTY_COMPOSER, thread: c.thread, gen: c.gen + 1 }, redo: [], pending: { ...m2.pending, [id]: "message" }, unsent: { ...m2.unsent, [id]: c } },
+        [{ type: "http", id, method: "POST", path: "/api/message", body }],
       ];
     }
     case "focus":
@@ -289,7 +252,6 @@ export function update(m: Model, msg: Msg): Result {
       // a label or pan tool becomes the point mark until talking stops.
       const pointing = m.tool.mode === "mark" || m.tool.mode === "paint";
       const recording: Recording = { startedAt: msg.t, live: { final: "", interim: "" }, state: "recording", ...(pointing ? {} : { toolBefore: m.tool }) };
-      // (A paint tool keeps painting: its strokes become paint marks with spans.)
       return [{ ...m, labelDraft: null, tool: pointing ? m.tool : { mode: "mark", shape: "point" }, composer: { ...m.composer, recording } }, [{ type: "voice", action: "start" }]];
     }
     case "voiceStarted": {
@@ -314,7 +276,7 @@ export function update(m: Model, msg: Msg): Result {
     }
     case "voiceCancel":
     case "voiceError": {
-      // Marks made while talking belong to words that will not come: they go too (strokes stay painted).
+      // Marks made while talking (strokes too) belong to words that will not come: they go too.
       const r = m.composer.recording;
       const composer = { ...m.composer, recording: null, marks: r === null ? m.composer.marks : m.composer.marks.filter((k) => k.t === undefined) };
       const next = { ...m, composer, tool: r?.toolBefore ?? m.tool };
@@ -328,21 +290,10 @@ export function update(m: Model, msg: Msg): Result {
     case "labelCommit": {
       const d = m.labelDraft;
       if (d === null || (msg.at !== undefined && (msg.at[0] !== d.at[0] || msg.at[1] !== d.at[1]))) return [m, []];
-      if (d.text.trim() === "") {
-        // Emptying a label's text removes it.
-        if (d.id === null) return [{ ...m, labelDraft: null }, []];
-        return setPaint({ ...m, labelDraft: null }, { ...m.paint, labels: m.paint.labels.filter((l) => l.id !== d.id) }, m.paintChangedAt ?? 0);
-      }
-      const [id, m2] = d.id === null ? fresh(m, "l") : [d.id, m];
-      const others = m2.paint.labels.filter((l) => l.id !== id);
-      return setPaint({ ...m2, labelDraft: null }, { ...m2.paint, labels: [...others, { id, text: d.text.trim(), at: d.at }] }, m2.paintChangedAt ?? 0);
+      // A label is a mark in the message ("call this Varrow"); an empty one is dropped.
+      if (d.text.trim() === "") return [{ ...m, labelDraft: null }, []];
+      return addMark({ ...m, labelDraft: null }, { kind: "label", at: d.at, text: d.text.trim() }, 0);
     }
-    case "labelEdit": {
-      const l = m.paint.labels.find((x) => x.id === msg.id);
-      return l === undefined ? [m, []] : [{ ...m, labelDraft: { at: l.at, text: l.text, id: l.id } }, []];
-    }
-    case "labelDelete":
-      return setPaint({ ...m, labelDraft: null }, { ...m.paint, labels: m.paint.labels.filter((l) => l.id !== msg.id) }, m.paintChangedAt ?? 0);
 
     case "historyAt":
       return msg.sha === null ? [{ ...m, past: null }, []] : goToPast(m, msg.sha);
@@ -378,11 +329,6 @@ export function update(m: Model, msg: Msg): Result {
       if (!msg.ok) {
         const text = typeof msg.data === "object" && msg.data !== null && "error" in msg.data ? String((msg.data as { error: unknown }).error) : "request failed";
         const clear: Effect = { type: "later", ms: 6000, msg: { type: "toast", text: null } };
-        if (kind === "paint") {
-          // Try again shortly: the server may be restarting.
-          const failed = { ...base, saving: false, paintChangedAt: base.paintChangedAt ?? 0 };
-          return [{ ...failed, toast: `paint not saved (${text}); trying again` }, [clear, { type: "later", ms: 3000, msg: { type: "tick", t: failed.paintChangedAt + SAVE_AFTER_MS } }]];
-        }
         if (kind === "message" && sent !== undefined) {
           // The message goes back in the box, unless the person has started another.
           const empty = composerParts(base.composer).every((p) => "text" in p && p.text.trim() === "");
@@ -393,8 +339,6 @@ export function update(m: Model, msg: Msg): Result {
         return [{ ...failed, toast: `${kind ?? "request"}: ${text}` }, [clear]];
       }
       switch (kind) {
-        case "paint":
-          return [{ ...base, saving: false }, base.paintChangedAt !== null ? [{ type: "later", ms: SAVE_AFTER_MS, msg: { type: "tick", t: base.paintChangedAt + SAVE_AFTER_MS } }] : []];
         case "message": {
           // Show the thread; the composer stays where it was (a new thread's next message is new too).
           const thread = (msg.data as { thread: string }).thread;
@@ -403,10 +347,10 @@ export function update(m: Model, msg: Msg): Result {
         case "transcribe":
           return [transcribed(base, msg.data as TranscribeResult), [{ type: "focusComposer" }]];
         case "at": {
-          const d = msg.data as { sha?: string; paint: Paint | null; entries: WorkSnapshot["entries"]; sketch: SketchState | null };
+          const d = msg.data as { entries: WorkSnapshot["entries"]; sketch: SketchState | null };
           // A late answer for a commit stepped past is dropped.
           if (base.past === null || base.past.sha !== base.pastRequests[msg.id]) return [{ ...base, pastRequests: dropKey(base.pastRequests, msg.id) }, []];
-          return [{ ...base, pastRequests: dropKey(base.pastRequests, msg.id), past: { ...base.past, paint: d.paint, entries: d.entries, sketch: d.sketch } }, []];
+          return [{ ...base, pastRequests: dropKey(base.pastRequests, msg.id), past: { ...base.past, entries: d.entries, sketch: d.sketch } }, []];
         }
         default:
           return [base, []];
@@ -417,11 +361,11 @@ export function update(m: Model, msg: Msg): Result {
   }
 }
 
-/** Look at the work as of `sha`; what was shown stays until the commit's paint, conversation and drawing arrive. */
+/** Look at the work as of `sha`; what was shown stays until the commit's conversation and drawing arrive. */
 function goToPast(m: Model, sha: string): Result {
   const [id, m2] = fresh(m, "req");
   const prev = m2.past;
-  const past = { sha, paint: prev?.paint ?? null, entries: prev?.entries ?? [], ...(prev?.sketch === undefined ? {} : { sketch: prev.sketch }) };
+  const past = { sha, entries: prev?.entries ?? [], ...(prev?.sketch === undefined ? {} : { sketch: prev.sketch }) };
   return [{ ...m2, labelDraft: null, gesture: null, pending: { ...m2.pending, [id]: "at" }, pastRequests: { ...m2.pastRequests, [id]: sha }, past }, [{ type: "http", id, method: "GET", path: `/api/at/${sha}` }]];
 }
 
@@ -431,17 +375,10 @@ function dropKey<T>(r: Record<string, T>, key: string): Record<string, T> {
   return out;
 }
 
-function savePaintSoon(m: Model): Result {
-  return [m, [{ type: "later", ms: SAVE_AFTER_MS, msg: { type: "tick", t: (m.paintChangedAt ?? 0) + SAVE_AFTER_MS } }]];
-}
-
-/** While talking, a stroke that undo took away leaves the message too. */
-function dropUnpainted(m: Model): Model {
-  const c = m.composer;
-  if (c.recording === null) return m;
-  const painted = new Set(Object.values(m.paint.layers).flatMap((ss) => ss.map((s) => s.id)));
-  const marks = c.marks.filter((k) => k.t === undefined || k.shape.kind !== "paint" || k.shape.stroke === undefined || painted.has(k.shape.stroke));
-  return marks.length === c.marks.length ? m : { ...m, composer: { ...c, marks } };
+/** The composer without a mark: its chip, its span's end, and the mark itself. */
+function withoutMark(c: Composer, id: string): Composer {
+  const segments = c.segments.filter((s) => !(("mark" in s && s.mark === id) || ("end" in s && s.end === id)));
+  return { ...c, segments: mergeText(segments), marks: c.marks.filter((k) => k.id !== id), caret: null, gen: c.gen + 1 };
 }
 
 function mergeText(segments: Segment[]): Segment[] {

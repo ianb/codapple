@@ -153,3 +153,21 @@ test("done refuses a sketch that does not render, and commits nothing", () => {
   assert.equal(git("rev-parse", "HEAD"), head);
   execFileSync("git", ["checkout", "sketch-tea.ts"], { cwd: work, env });
 });
+
+test("strokes: a thread's strokes and labels in full, numbered as the person sees them", () => {
+  const t = run(["tell", "a range [1]{paint mountains 36px 10,10 20,12 30,9} along here{/1}, called {label 25,5 The Teeth}, and not here {erase land 20px 50,50}"]).trim();
+  const lines = run(["strokes", t]).trim().split("\n");
+  assert.equal(lines[0], "[");
+  const items = JSON.parse(lines.join("\n")) as Record<string, unknown>[];
+  assert.deepEqual(
+    items.map(({ message: _m, ...rest }) => rest),
+    [
+      { n: 1, layer: "mountains", size: 36, points: [[10, 10], [20, 12], [30, 9]] },
+      { n: 2, label: "The Teeth", at: [25, 5] },
+      { n: 3, layer: "land", size: 20, erase: true, points: [[50, 50]] },
+    ],
+  );
+  // One per line, so a part is easy to take.
+  assert.equal(lines.length, 5);
+  run(["close", t]);
+});
