@@ -8,7 +8,8 @@ files) reads those instructions, draws the picture as a
 answers on the same canvas. The first kind of picture is a fantasy map; the
 editor itself is not specific to maps.
 
-Status: design only. Nothing below is built yet.
+Status: the journal and the `codapple` command are built (`src/journal.ts`,
+`src/cli.ts`, tested in `test/`); the page and its server are not.
 
 ## A work is a folder
 
