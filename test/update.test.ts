@@ -3,7 +3,8 @@ import { test } from "node:test";
 import type { Entry } from "../src/shared/journal.js";
 import type { Effect, Model, Msg } from "../src/client/app/model.js";
 import { composerParts, initModel } from "../src/client/app/model.js";
-import { update } from "../src/client/app/update.js";
+import { fitView, update } from "../src/client/app/update.js";
+import { markNumbers } from "../src/shared/journal.js";
 import type { ServerEvent, WorkSnapshot } from "../src/shared/protocol.js";
 
 type Run = { m: Model; fx: Effect[] };
@@ -399,7 +400,9 @@ test("determinism: folding the same messages twice gives equal models", () => {
 });
 
 test("a pan drag moves the view by the pointer's screen travel, at any scale", () => {
-  const start = { ...ready(), tool: { mode: "pan" as const } };
+  // Zoomed in, so the picture is bigger than the stage and can move.
+  const zoomed = fold(ready(), [{ type: "wheel", x: 400, y: 300, dx: 0, dy: -150, zoom: true }]).m;
+  const start = { ...zoomed, tool: { mode: "pan" as const } };
   const before = start.view;
   const { m } = fold(start, [ptr("down", 100, 100, 1), ptr("move", 130, 90, 2), ptr("move", 160, 80, 3), ptr("up", 160, 80, 4)]);
   assert.ok(Math.abs(m.view.x - (before.x + 60)) < 1e-9);
@@ -433,7 +436,7 @@ function withHistory(): Model {
   const history = ["c3", "c2", "c1"].map((sha, i) => ({ sha, at: `2026-12-11T1${4 - i}:00:00Z`, subject: `commit ${sha}` }));
   return { ...m, work: { ...m.work!, history } };
 }
-const key = (k: string): Msg => ({ type: "key", key: k, meta: false, shift: false });
+const key = (k: string, meta = false, shift = false): Msg => ({ type: "key", key: k, meta, shift });
 const atReply = (fx: Effect[], sketch: unknown = { version: "old0old0old0" }) => {
   const req = http(fx).find((e) => e.path.startsWith("/api/at/"))!;
   return { type: "reply", id: req.id, ok: true, data: { paint: { layers: {}, labels: [] }, entries: [], sketch } } satisfies Msg;
@@ -476,4 +479,48 @@ test("hovering a mark (on the canvas or as a chip) is one state", () => {
   assert.equal(a.m.hoverMark, "k1");
   assert.equal(fold(a.m, [{ type: "hoverMark", mark: "k1" }]).m, a.m);
   assert.equal(fold(a.m, [{ type: "hoverMark", mark: null }]).m.hoverMark, null);
+});
+
+test("the view stops at the picture: no zooming out past fit, no panning past the edges", () => {
+  const m0 = ready();
+  const fit = fitView(m0);
+  const out = fold(m0, [{ type: "wheel", x: 400, y: 300, dx: 0, dy: 400, zoom: true }]).m;
+  assert.deepEqual(out.view, fit);
+  const panned = fold(m0, [{ type: "wheel", x: 0, y: 0, dx: 500, dy: -500, zoom: false }]).m;
+  assert.deepEqual(panned.view, fit); // it fits, so it stays centered
+  const zin = fold(m0, [{ type: "wheel", x: 400, y: 300, dx: 0, dy: -200, zoom: true }]).m;
+  const far = fold(zin, [{ type: "wheel", x: 0, y: 0, dx: -5000, dy: -5000, zoom: false }]).m;
+  assert.equal(far.view.x, 20);
+  assert.equal(far.view.y, 20);
+  const w = far.work!.info;
+  const other = fold(zin, [{ type: "wheel", x: 0, y: 0, dx: 5000, dy: 5000, zoom: false }]).m;
+  assert.ok(Math.abs(other.view.x + w.width * other.view.scale - (far.stage!.width - 20)) < 1e-9);
+});
+
+test("marks are numbered in the order made, wherever they sit in the words", () => {
+  const nums = markNumbers([{ parts: [{ mark: "b" }, { text: "x" }, { mark: "a" }], marks: [{ id: "a" }, { id: "b" }] }]);
+  assert.deepEqual([...nums], [["a", 1], ["b", 2]]);
+});
+
+test("one undo for the message: words and marks, in the order they were made", () => {
+  let m = plain();
+  m = fold(m, [{ type: "composeText", index: 0, text: "hello " }, { type: "composeText", index: 0, text: "hello wor" }, { type: "composeText", index: 0, text: "hello world" }]).m;
+  m = fold(m, [ptr("down", 1, 1, 0), ptr("up", 1, 1, 1)]).m;
+  assert.equal(m.composer.marks.length, 1);
+  m = fold(m, [key("z", true)]).m; // the mark
+  assert.equal(m.composer.marks.length, 0);
+  assert.equal(composerParts(m.composer).map((p) => ("text" in p ? p.text : "")).join(""), "hello world");
+  m = fold(m, [key("z", true)]).m; // "world", one step
+  assert.equal(composerParts(m.composer).map((p) => ("text" in p ? p.text : "")).join(""), "hello ");
+  m = fold(m, [key("z", true, true)]).m; // redo
+  assert.equal(composerParts(m.composer).map((p) => ("text" in p ? p.text : "")).join(""), "hello world");
+  m = fold(m, [key("z", true, true)]).m;
+  assert.equal(m.composer.marks.length, 1);
+});
+
+test("redo survives the caret being put back after an undo", () => {
+  let m = fold(plain(), [ptr("down", 1, 1, 0), ptr("up", 1, 1, 1), key("z", true)]).m;
+  assert.equal(m.composer.marks.length, 0);
+  m = fold(m, [{ type: "composeCaret", index: 0, offset: 0 }, key("z", true, true)]).m;
+  assert.equal(m.composer.marks.length, 1);
 });

@@ -26,7 +26,26 @@ export function fitView(m: Model): Model["view"] {
 }
 
 function refit(m: Model): Model {
-  return m.fitted ? { ...m, view: fitView(m) } : m;
+  return m.fitted ? { ...m, view: fitView(m) } : { ...m, view: clampView(m, m.view) };
+}
+
+const VIEW_MARGIN = 20;
+
+/**
+ * A view the picture cannot leave: no smaller than fits the stage, and on each
+ * axis either centered (when it fits) or with no more than a margin past its edges.
+ */
+export function clampView(m: Model, v: Model["view"]): Model["view"] {
+  if (m.stage === null || m.work === null) return v;
+  const { width, height } = m.work.info;
+  const fit = fitView(m).scale;
+  const scale = Math.min(8, Math.max(fit, v.scale));
+  const axis = (at: number, size: number, room: number): number => {
+    const shown = size * scale;
+    if (shown + 2 * VIEW_MARGIN <= room) return (room - shown) / 2;
+    return Math.min(VIEW_MARGIN, Math.max(room - shown - VIEW_MARGIN, at));
+  };
+  return { scale, x: axis(v.x, width, m.stage.width), y: axis(v.y, height, m.stage.height) };
 }
 
 function fresh(m: Model, prefix: string): [string, Model] {
@@ -45,6 +64,23 @@ function withWork(m: Model, f: (w: WorkSnapshot) => WorkSnapshot): Model {
 
 /** Add a mark to the composer; `t` and `end` are page-clock times of the gesture, kept relative to the recording while talking. */
 function addMark(m: Model, shape: Shape, t: number, end?: number): Result {
+  const [model, fx] = addMarkTo(m, shape, t, end);
+  return [changed(m, model), fx];
+}
+
+/** A change to the message being written: the message before it goes on the undo stack, and redo is gone. */
+function changed(before: Model, after: Model, typing = false): Model {
+  if (after.composer === before.composer) return after;
+  const join = typing && before.typing;
+  return { ...after, undo: join ? before.undo : [...before.undo, before.composer].slice(-200), redo: [], typing };
+}
+
+/** The same words and marks (the caret may have moved): redo is still in reach. */
+export function sameMessage(a: Composer, b: Composer): boolean {
+  return a.segments === b.segments && a.marks === b.marks;
+}
+
+function addMarkTo(m: Model, shape: Shape, t: number, end?: number): Result {
   const [id, m2] = fresh(m, "k");
   const c = m2.composer;
   const r = c.recording;
@@ -84,7 +120,7 @@ export function update(m: Model, msg: Msg): Result {
           const sameWork = m.workId === e.work.id;
           const tool = m.tool.mode === "paint" && kind !== null && !kind.layers.some((l) => l.id === (m.tool as { layer: string }).layer) ? { mode: "paint" as const, layer: kind.layers[0]!.id, erase: false } : m.tool;
           // A half-written message kept across a reload stays, if it was written on this work.
-          const fresh = sameWork ? m : { ...m, composer: EMPTY_COMPOSER, redo: [], focus: null, panel: "threads" as const, fitted: true };
+          const fresh = sameWork ? m : { ...m, composer: EMPTY_COMPOSER, undo: [], redo: [], focus: null, panel: "threads" as const, fitted: true };
           return [refit({ ...fresh, workId: e.work.id, build: e.build, work: e.work, kind, tool, connection: "live" }), []];
         }
         case "entries":
@@ -142,7 +178,7 @@ export function update(m: Model, msg: Msg): Result {
         if (g === null) return [{ ...m, hover: p }, []];
         switch (g.kind) {
           case "pan":
-            return [{ ...m, fitted: false, view: { ...g.view, x: g.view.x + screen[0] - g.from[0], y: g.view.y + screen[1] - g.from[1] } }, []];
+            return [{ ...m, fitted: false, view: clampView(m, { ...g.view, x: g.view.x + screen[0] - g.from[0], y: g.view.y + screen[1] - g.from[1] }) }, []];
           case "paint": {
             const last = g.stroke.points.at(-1)!;
             if (dist(last, p) < MIN_STEP) return [{ ...m, hover: p }, []];
@@ -174,13 +210,16 @@ export function update(m: Model, msg: Msg): Result {
 
     case "wheel": {
       if (msg.zoom) {
-        const scale = Math.min(8, Math.max(0.2, m.view.scale * Math.exp(-msg.dy * 0.01)));
+        const fit = fitView(m).scale;
+        const scale = Math.min(8, Math.max(fit, m.view.scale * Math.exp(-msg.dy * 0.01)));
         // Keep the work point under the cursor fixed: screen = work * scale + offset.
         const wx = (msg.x - m.view.x) / m.view.scale;
         const wy = (msg.y - m.view.y) / m.view.scale;
-        return [{ ...m, fitted: false, view: { scale, x: msg.x - wx * scale, y: msg.y - wy * scale } }, []];
+        const view = clampView(m, { scale, x: msg.x - wx * scale, y: msg.y - wy * scale });
+        // Zoomed all the way out is the fitted view, which follows the window.
+        return [{ ...m, fitted: scale <= fit, view }, []];
       }
-      return [{ ...m, fitted: false, view: { ...m.view, x: m.view.x - msg.dx, y: m.view.y - msg.dy } }, []];
+      return [{ ...m, fitted: false, view: clampView(m, { ...m.view, x: m.view.x - msg.dx, y: m.view.y - msg.dy }) }, []];
     }
 
     case "tool":
@@ -188,20 +227,25 @@ export function update(m: Model, msg: Msg): Result {
     case "size":
       return [{ ...m, sizes: { ...m.sizes, [msg.layer]: msg.size } }, []];
     case "undo": {
-      // Takes the newest mark (stroke, label or pointing) out of the message being written.
+      // The message as it was before the last change: typing, a stroke, a label, a pointing.
       const c = m.composer;
-      const last = c.marks.at(-1);
-      if (last === undefined) return [m, []];
-      const after = withoutMark(c, last.id);
-      return [{ ...m, composer: after, redo: [...m.redo, { before: c, after }] }, []];
+      const prev = m.undo.at(-1);
+      if (prev === undefined) return [m, []];
+      // While talking only marks change (the words are the recording's): take back the marks alone.
+      // Otherwise a new gen, so the editable text is made afresh from the model; the thread is now's.
+      const after: Composer = c.recording !== null ? { ...c, marks: prev.marks } : { ...prev, thread: c.thread, caret: null, gen: c.gen + 1 };
+      // The text box is made afresh: put the caret back in it, so the next ⌘Z (or typing) goes on there.
+      return [{ ...m, composer: after, undo: m.undo.slice(0, -1), redo: [...m.redo, { before: c, after }], typing: false }, c.recording !== null ? [] : [{ type: "focusComposer" }]];
     }
     case "redo": {
       // Only while the message is as the undo left it; anything since clears the way back.
       const top = m.redo.at(-1);
       if (top === undefined) return [m, []];
-      if (top.after !== m.composer) return [{ ...m, redo: [] }, []];
+      if (!sameMessage(top.after, m.composer)) return [{ ...m, redo: [] }, []];
       // The exact message from before the undo (its own gen differs from now's, so the editable spans are made afresh).
-      return [{ ...m, composer: top.before, redo: m.redo.slice(0, -1) }, []];
+      // While talking, only the marks come back (the recording goes on as it is).
+      const back = m.composer.recording !== null ? { ...m.composer, marks: top.before.marks } : top.before;
+      return [{ ...m, composer: back, undo: [...m.undo, top.after], redo: m.redo.slice(0, -1), typing: false }, m.composer.recording !== null ? [] : [{ type: "focusComposer" }]];
     }
     case "show":
       return [{ ...m, layersShown: { paint: msg.paint ?? m.layersShown.paint, render: msg.render ?? m.layersShown.render } }, []];
@@ -211,11 +255,14 @@ export function update(m: Model, msg: Msg): Result {
       return [refit({ ...m, stage: { width: msg.width, height: msg.height } }), []];
 
     case "composeText": {
+      const old = m.composer.segments[msg.index];
+      if (old === undefined || !("text" in old) || old.text === msg.text) return [m, []];
       const segments = m.composer.segments.map((s, i) => (i === msg.index && "text" in s ? { text: msg.text } : s));
-      return [{ ...m, composer: { ...m.composer, segments } }, []];
+      // Typing is one undo step per word: a space (or a deletion run's end) closes it.
+      return [changed(m, { ...m, composer: { ...m.composer, segments } }, !/\s$/.test(msg.text)), []];
     }
     case "composeRemoveMark":
-      return [{ ...m, composer: withoutMark(m.composer, msg.mark) }, []];
+      return [changed(m, { ...m, composer: withoutMark(m.composer, msg.mark) }), []];
     case "composeThread":
       return [{ ...m, composer: { ...m.composer, thread: msg.thread }, focus: msg.thread ?? m.focus }, []];
     case "send": {
@@ -226,7 +273,7 @@ export function update(m: Model, msg: Msg): Result {
       const [id, m2] = fresh(m, "req");
       const body = { ...(c.thread === null ? {} : { thread: c.thread }), parts, marks: c.marks, ...(c.speech === null ? {} : { speech: c.speech }) };
       return [
-        { ...m2, composer: { ...EMPTY_COMPOSER, thread: c.thread, gen: c.gen + 1 }, redo: [], pending: { ...m2.pending, [id]: "message" }, unsent: { ...m2.unsent, [id]: c } },
+        { ...m2, composer: { ...EMPTY_COMPOSER, thread: c.thread, gen: c.gen + 1 }, undo: [], redo: [], typing: false, pending: { ...m2.pending, [id]: "message" }, unsent: { ...m2.unsent, [id]: c } },
         [{ type: "http", id, method: "POST", path: "/api/message", body }],
       ];
     }

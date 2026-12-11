@@ -127,6 +127,18 @@ const app = startApp<Model, Msg, Effect>({
   after: keep,
 });
 
+// Keys go to the app from anywhere on the page (focus can fall to the body: after an undo
+// rebuilds the text box, say). Text fields handle their own keys, ⌘Z included.
+document.addEventListener("keydown", (e) => {
+  const target = e.target as HTMLElement;
+  if (target.isContentEditable || target.tagName === "INPUT" || target.tagName === "SELECT" || target.tagName === "TEXTAREA") return;
+  // Enter sends the message; on a focused button it must not also press it.
+  if (e.key === "Enter" && target.tagName === "BUTTON") e.preventDefault();
+  // ⌘Z is the message's undo, never the browser's.
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") e.preventDefault();
+  app.dispatch({ type: "key", key: e.key, meta: e.metaKey || e.ctrlKey, shift: e.shiftKey });
+});
+
 function connect(): void {
   const source = new EventSource("/events");
   source.onmessage = (e) => app.dispatch({ type: "server", event: JSON.parse(String(e.data)) as ServerEvent });

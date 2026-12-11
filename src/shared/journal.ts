@@ -138,9 +138,15 @@ export function replyAction(state: State): Action | null {
 }
 
 /** Each mark's number across a thread's messages (1, 2, …, in reading order), as chips and the canvas show it. */
-export function markNumbers(messages: readonly { parts: readonly Part[] }[], start = 0): Map<string, number> {
+export function markNumbers(messages: readonly { parts: readonly Part[]; marks?: readonly { id: string }[] }[], start = 0): Map<string, number> {
+  // In the order the marks were made (a message's marks list), not where they sit in the words:
+  // a mark put in earlier in the text must not renumber the ones already there.
   const n = new Map<string, number>();
-  for (const m of messages) for (const p of m.parts) if ("mark" in p && !n.has(p.mark)) n.set(p.mark, start + n.size + 1);
+  for (const m of messages) {
+    const inText = new Set(m.parts.flatMap((p) => ("mark" in p ? [p.mark] : [])));
+    const order = m.marks === undefined ? [...inText] : [...m.marks.map((k) => k.id).filter((id) => inText.has(id)), ...[...inText].filter((id) => !m.marks!.some((k) => k.id === id))];
+    for (const id of order) if (!n.has(id)) n.set(id, start + n.size + 1);
+  }
   return n;
 }
 

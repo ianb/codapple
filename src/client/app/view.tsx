@@ -10,6 +10,7 @@ import type { Stroke } from "../../shared/work.js";
 import type { Dispatch } from "../tea.js";
 import type { Model, Msg, Past, Segment, Tool } from "./model.js";
 import { composerParts } from "./model.js";
+import { sameMessage } from "./update.js";
 import type { Commit } from "../../shared/protocol.js";
 import { SketchHost } from "./sketch-host.js";
 
@@ -22,7 +23,7 @@ const AGENT_MARK_COLOR = "#1c7ed6";
 
 /** The composer's marks, numbered after `start` (the marks already in the thread it replies to). */
 function composerMarkNumbers(m: Model, start: number): Map<string, number> {
-  return markNumbers([{ parts: m.composer.segments.map((s) => ("mark" in s ? { mark: s.mark } : { text: "" })) }], start);
+  return markNumbers([{ parts: m.composer.segments.map((s) => ("mark" in s ? { mark: s.mark } : { text: "" })), marks: m.composer.marks }], start);
 }
 
 /** What a mark's chip says: its shape, or for a stroke painted while talking, its layer. */
@@ -234,24 +235,6 @@ function Stage({ m, d, shownMarks }: { m: Model; d: D; shownMarks: Shown[] }): J
       <div class="sheet" style={{ width: `${info.width}px`, height: `${info.height}px`, transform: `translate(${m.view.x}px, ${m.view.y}px) scale(${scale})` }}>
         <div class="base" style={{ background: kind.base.color }} />
         {m.layersShown.render && shownSketch !== "" && <SketchHost version={shownSketch} width={info.width} height={info.height} d={d} />}
-        <svg class="overlay" width={info.width} height={info.height} viewBox={`0 0 ${info.width} ${info.height}`}>
-          <g class="paint" opacity={m.layersShown.paint}>
-            {kind.layers.map((layer) => (
-              <LayerPaint key={layer.id} layer={layer} strokes={strokes(layer.id)} width={info.width} height={info.height} />
-            ))}
-          </g>
-          <g class={`marks ${hot !== undefined ? "has-hot" : ""}`}>
-            {shownMarks.map(({ mark, n, color }) => (
-              <g key={mark.id} class={`mark ${hot?.mark.id === mark.id ? "hot" : ""}`} onMouseEnter={() => d({ type: "hoverMark", mark: mark.id })} onMouseLeave={() => d({ type: "hoverMark", mark: null })}>
-                {shapeEl(mark.shape, color, String(n), mark.id, scale)}
-              </g>
-            ))}
-          </g>
-          {g?.kind === "mark" && g.points.length > 0 && <g class="gesture">{gestureEl(g.shape, g.points, scale)}</g>}
-          {m.hover !== null && tool.mode === "paint" && g?.kind !== "pan" && (
-            <circle class="brush" cx={m.hover[0]} cy={m.hover[1]} r={brush / 2} fill="none" stroke={tool.erase ? "#c92a2a" : "#212529"} stroke-width={1 / scale} stroke-dasharray={tool.erase ? `${4 / scale} ${3 / scale}` : undefined} />
-          )}
-        </svg>
         {m.labelDraft !== null && (
           // Keyed by place, so each draft is its own input and its blur names it.
           <input
@@ -271,6 +254,27 @@ function Stage({ m, d, shownMarks }: { m: Model; d: D; shownMarks: Shown[] }): J
           />
         )}
       </div>
+      {/* Its own layer over the drawing, not part of it: the marks and strokes of the conversation, in the picture's coordinates. */}
+      <svg class="overlay">
+        <g transform={`translate(${m.view.x} ${m.view.y}) scale(${scale})`}>
+          <g class="paint" opacity={m.layersShown.paint}>
+            {kind.layers.map((layer) => (
+              <LayerPaint key={layer.id} layer={layer} strokes={strokes(layer.id)} width={info.width} height={info.height} />
+            ))}
+          </g>
+          <g class={`marks ${hot !== undefined ? "has-hot" : ""}`}>
+            {shownMarks.map(({ mark, n, color }) => (
+              <g key={mark.id} class={`mark ${hot?.mark.id === mark.id ? "hot" : ""}`} onMouseEnter={() => d({ type: "hoverMark", mark: mark.id })} onMouseLeave={() => d({ type: "hoverMark", mark: null })}>
+                {shapeEl(mark.shape, color, String(n), mark.id, scale)}
+              </g>
+            ))}
+          </g>
+          {g?.kind === "mark" && g.points.length > 0 && <g class="gesture">{gestureEl(g.shape, g.points, scale)}</g>}
+          {m.hover !== null && tool.mode === "paint" && g?.kind !== "pan" && (
+            <circle class="brush" cx={m.hover[0]} cy={m.hover[1]} r={brush / 2} fill="none" stroke={tool.erase ? "#c92a2a" : "#212529"} stroke-width={1 / scale} stroke-dasharray={tool.erase ? `${4 / scale} ${3 / scale}` : undefined} />
+          )}
+        </g>
+      </svg>
       {hot !== undefined && <MarkTip s={hot} m={m} />}
       {past !== null && <Scrubber m={m} past={past} d={d} />}
       {past === null && m.work!.sketch.error !== undefined && (
@@ -292,6 +296,11 @@ function gestureEl(shape: Tool extends infer T ? (T extends { mode: "mark"; shap
 }
 
 // --- toolbar ------------------------------------------------------------------
+
+function redoable(m: Model): boolean {
+  const top = m.redo.at(-1);
+  return top !== undefined && sameMessage(top.after, m.composer);
+}
 
 /** Small line icons, drawn so they match each other (text arrows vary by font). */
 function Icon({ name }: { name: "undo" | "redo" | "fit" }): JSX.Element {
@@ -358,10 +367,10 @@ function Toolbar({ m, d }: { m: Model; d: D }): JSX.Element {
       <div class="group">
         {btn({ mode: "pan" }, <><span class="glyph">✋</span>Pan</>, "Pan (or scroll; pinch or ⌘-scroll to zoom)")}
         <div class="row">
-          <button class="tool icon" title="Undo the last mark in your message (⌘Z)" disabled={m.composer.marks.length === 0} onClick={() => d({ type: "undo" })}>
+          <button class="tool icon" title="Undo, in your message: typing, strokes, marks (⌘Z)" disabled={m.undo.length === 0} onClick={() => d({ type: "undo" })}>
             <Icon name="undo" />
           </button>
-          <button class="tool icon" title="Redo (⇧⌘Z)" disabled={m.redo.at(-1)?.after !== m.composer} onClick={() => d({ type: "redo" })}>
+          <button class="tool icon" title="Redo (⇧⌘Z)" disabled={!redoable(m)} onClick={() => d({ type: "redo" })}>
             <Icon name="redo" />
           </button>
           <button class="tool icon" title="Fit the picture to the window" onClick={() => d({ type: "viewReset" })}>
@@ -509,6 +518,18 @@ function Composer({ m, d }: { m: Model; d: D }): JSX.Element {
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
                   d({ type: "send" });
+                }
+                // One undo for the whole message, text and marks: not the browser's, which knows only this span's text.
+                if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+                  e.preventDefault();
+                  d({ type: e.shiftKey ? "redo" : "undo" });
+                }
+              }}
+              onBeforeInput={(e) => {
+                const t = (e as InputEvent).inputType;
+                if (t === "historyUndo" || t === "historyRedo") {
+                  e.preventDefault();
+                  d({ type: t === "historyUndo" ? "undo" : "redo" });
                 }
               }}
               ref={(el) => {
@@ -705,13 +726,7 @@ export function view(m: Model, d: D): JSX.Element {
     for (const k of msg.marks) shown.push({ mark: k, n: threadNumbers.get(k.id) ?? 0, color: msg.by === "agent" ? AGENT_MARK_COLOR : MARK_COLOR, who: msg.by === "agent" ? "agent" : "you", context: markContext(msg.parts, k.id) });
   }
   return (
-    <div class={`app ${m.past !== null ? "in-past" : ""}`} tabIndex={-1} onKeyDown={(e) => {
-      const target = e.target as HTMLElement;
-      if (target.isContentEditable || target.tagName === "INPUT" || target.tagName === "SELECT") return;
-      // Enter sends the message; on a focused button it must not also press it.
-      if (e.key === "Enter" && target.tagName === "BUTTON") e.preventDefault();
-      d({ type: "key", key: e.key, meta: e.metaKey || e.ctrlKey, shift: e.shiftKey });
-    }}>
+    <div class={`app ${m.past !== null ? "in-past" : ""}`} tabIndex={-1}>
       <TopBar m={m} d={d} />
       <div class="main">
         {/* In history the tools rest: what they would change is now, not then. */}

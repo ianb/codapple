@@ -63,10 +63,15 @@ export type Model = {
   work: WorkSnapshot | null;
   kind: Kind | null;
   /**
-   * Redo for the composer's marks: undo takes the newest mark out of the
-   * message; redo puts it back, while the message is as undo left it (`after`).
+   * The message being written, as it was before each change (typing, a mark
+   * added or removed): one undo for both, so ⌘Z means the same in the text box
+   * and on the canvas. Typing between spaces is one step.
    */
+  undo: Composer[];
+  /** Redo: each undone message (`before`), while the message is as that undo left it (`after`). */
   redo: { before: Composer; after: Composer }[];
+  /** The last change was typing inside a word, so the next keystroke joins its undo step. */
+  typing: boolean;
   tool: Tool;
   /** Brush diameter per layer. */
   sizes: Record<string, number>;
@@ -179,7 +184,9 @@ export function initModel(flags: Flags): Model {
     build: null,
     work: null,
     kind: null,
+    undo: [],
     redo: [],
+    typing: false,
     tool: { mode: "paint", layer: "land", erase: false },
     sizes: {},
     gesture: null,
