@@ -101,11 +101,14 @@ export function makeVoice(dispatch: Dispatch<Msg>): Voice {
           stopped = new Promise((done) => {
             rec.onstop = () => {
               finished = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
+              console.log(`voice: stopped, ${finished.size} bytes`);
               done();
             };
           });
+          rec.onstart = () => dispatch({ type: "voiceStarted", t: performance.now() });
           rec.start(1000);
           recorder = rec;
+          console.log(`voice: recording (${rec.mimeType || "default type"}); speech recognition ${Ctor === undefined ? "unavailable" : "on"}`);
           listen();
         })
         .catch((error: unknown) => dispatch({ type: "voiceError", message: error instanceof Error ? error.message : String(error) }));

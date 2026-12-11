@@ -10,8 +10,9 @@ export class MarkupError extends Error {
 }
 
 function vec(s: string, raw: string): Vec2 {
-  const nums = s.split(",").map(Number);
-  if (nums.length !== 2 || !nums.every(Number.isFinite)) throw new MarkupError(`"${s}" is not x,y in {${raw}}`);
+  const pieces = s.split(",");
+  const nums = pieces.map(Number);
+  if (nums.length !== 2 || pieces.some((p) => p.trim() === "") || !nums.every(Number.isFinite)) throw new MarkupError(`"${s}" is not x,y in {${raw}}`);
   return [nums[0]!, nums[1]!];
 }
 

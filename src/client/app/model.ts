@@ -106,6 +106,8 @@ export type Msg =
   | { type: "focus"; thread: string | null }
   | { type: "accept"; thread: string }
   | { type: "voiceStart"; t: number }
+  /** The recorder really started (getUserMedia takes a moment): the audio's time zero, which marks are timed from. */
+  | { type: "voiceStarted"; t: number }
   | { type: "voiceLive"; final: string; interim: string }
   | { type: "voiceStop"; t: number }
   | { type: "voiceCancel" }

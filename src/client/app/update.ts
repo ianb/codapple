@@ -245,6 +245,14 @@ export function update(m: Model, msg: Msg): Result {
     case "voiceStart":
       if (m.composer.recording !== null) return [m, []];
       return [{ ...m, composer: { ...m.composer, recording: { startedAt: msg.t, live: { final: "", interim: "" }, state: "recording" } } }, [{ type: "voice", action: "start" }]];
+    case "voiceStarted": {
+      const r = m.composer.recording;
+      if (r === null || r.state !== "recording") return [m, []];
+      // Marks made before the audio began keep their order, at time zero.
+      const shift = msg.t - r.startedAt;
+      const marks = m.composer.marks.map((k) => (k.t === undefined ? k : { ...k, t: Math.max(0, k.t - shift) }));
+      return [{ ...m, composer: { ...m.composer, marks, recording: { ...r, startedAt: msg.t } } }, []];
+    }
     case "voiceLive": {
       const r = m.composer.recording;
       if (r === null || r.state !== "recording") return [m, []];
@@ -255,7 +263,7 @@ export function update(m: Model, msg: Msg): Result {
       if (r === null || r.state !== "recording") return [m, []];
       const [id, m2] = fresh(m, "req");
       const recording = { ...r, state: "transcribing" as const, durationMs: msg.t - r.startedAt, live: { final: `${r.live.final} ${r.live.interim}`.trim(), interim: "" } };
-      return [{ ...m2, composer: { ...m2.composer, recording }, pending: { ...m2.pending, [id]: "transcribe" } }, [{ type: "upload", id, path: "/api/audio" }]];
+      return [{ ...m2, composer: { ...m2.composer, recording }, pending: { ...m2.pending, [id]: "transcribe" } }, [{ type: "voice", action: "stop" }, { type: "upload", id, path: "/api/audio" }]];
     }
     case "voiceCancel":
       return [{ ...m, composer: { ...m.composer, recording: null, marks: m.composer.recording === null ? m.composer.marks : m.composer.marks.filter((k) => k.t === undefined) } }, [{ type: "voice", action: "cancel" }]];

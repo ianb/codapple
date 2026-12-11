@@ -1,0 +1,118 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+import type { Entry, MessageEntry, StateEntry } from "../src/shared/journal.js";
+
+const BIN = new URL("../bin/codapple.js", import.meta.url).pathname;
+const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" };
+
+let root: string;
+let work: string;
+
+function run(args: string[], cwd = work): string {
+  return execFileSync(process.execPath, [BIN, ...args], { cwd, env, encoding: "utf8" });
+}
+function fail(args: string[]): { status: number | null; stderr: string } {
+  const r = spawnSync(process.execPath, [BIN, ...args], { cwd: work, env, encoding: "utf8" });
+  return { status: r.status, stderr: r.stderr };
+}
+function journal(): Entry[] {
+  return readFileSync(join(work, "journal.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Entry);
+}
+const git = (...args: string[]): string => execFileSync("git", args, { cwd: work, env, encoding: "utf8" }).trim();
+
+let thread: string;
+
+before(() => {
+  root = mkdtempSync(join(tmpdir(), "codapple-cli-"));
+  work = join(root, "w");
+  run(["init", work, "--kind", "map", "--intention", "a map of islands"], root);
+  thread = (JSON.parse(run(["wait", "--timeout", "1"]).trim().split("\n")[0]!) as { thread: string }).thread;
+});
+after(() => rmSync(root, { recursive: true, force: true }));
+
+test("init makes a commit and a first person message from the intention", () => {
+  assert.match(git("log", "--format=%s"), /^init: fantasy map, "w"$/);
+  const [first, ...rest] = journal();
+  assert.equal(rest.length, 0);
+  const m = first as MessageEntry;
+  assert.equal(m.type, "message");
+  assert.equal(m.by, "person");
+  assert.deepEqual(m.parts, [{ text: "a map of islands" }]);
+  assert.equal(m.commit, git("rev-parse", "HEAD"));
+});
+
+test("wait prints the open thread as a JSON line", () => {
+  const line = JSON.parse(run(["wait", "--timeout", "1"]).trim()) as Record<string, unknown>;
+  assert.deepEqual(line, { thread, state: "open", title: "a map of islands", last: { by: "person", text: "a map of islands" } });
+});
+
+test("read mentions the guidance and the threads", () => {
+  const out = run(["read"]);
+  assert.match(out, /guidance: The paint is rough intent/);
+  assert.match(out, /intention: a map of islands/);
+  assert.match(out, /threads not resolved: 1/);
+  assert.ok(out.includes(`${thread} [open] a map of islands`));
+});
+
+test("the lifecycle: claim, say, ask, reply, done, accept", () => {
+  assert.equal(run(["claim", thread]).trim(), `${thread}: working`);
+  assert.equal(run(["say", "--thread", thread, "starting on the coast"]).trim(), thread);
+  // wait skips a thread that is being worked on.
+  assert.equal(run(["wait", "--timeout", "1"]).trim(), "timeout: nothing open");
+
+  assert.equal(run(["ask", thread, "which", "island", "is", "the", "capital?"]).trim(), `${thread}: question`);
+  assert.match(run(["thread", thread]), /agent: which island is the capital\?/);
+
+  const reply = run(["reply", thread, "the big one {point 400,300}"]);
+  assert.equal(reply.trim(), `${thread}: open`);
+  assert.equal((JSON.parse(run(["wait", "--timeout", "1"]).trim()) as { state: string }).state, "open");
+
+  run(["claim", thread]);
+  execFileSync("sh", ["-c", "echo '// edit' >> sketch-tea.ts"], { cwd: work });
+  const before = git("rev-parse", "HEAD");
+  assert.equal(run(["done", thread, "drew the coast"]).trim(), `${thread}: done`);
+  const head = git("rev-parse", "HEAD");
+  assert.notEqual(head, before);
+  assert.match(git("log", "-1", "--format=%B"), /^drew the coast\n\nThread /);
+  const done = journal().filter((e): e is StateEntry => e.type === "state" && e.action === "done");
+  assert.equal(done.length, 1);
+  assert.equal(done[0]!.commit, head);
+  assert.equal(done[0]!.note, "drew the coast");
+
+  assert.equal(run(["accept", thread]).trim(), `${thread}: resolved`);
+});
+
+test("claim on a resolved thread fails with exit 1 and a clear message", () => {
+  const r = fail(["claim", thread]);
+  assert.equal(r.status, 1);
+  assert.equal(r.stderr.trim(), `codapple: cannot claim ${thread}: it is resolved (claim takes open)`);
+});
+
+test("an unknown thread id exits 1 with a clear message", () => {
+  const r = fail(["accept", "nope"]);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /no thread nope/);
+});
+
+test("tell stores inline marks; log and thread show them", () => {
+  const id = run(["tell", "a castle {point 300,200} and a road {path 300,200 420,260}"]).trim();
+  const m = journal().find((e): e is MessageEntry => e.type === "message" && e.thread === id)!;
+  assert.equal(m.by, "person");
+  assert.deepEqual(m.marks.map((k) => k.shape), [
+    { kind: "point", at: [300, 200] },
+    { kind: "path", points: [[300, 200], [420, 260]] },
+  ]);
+  assert.equal(m.parts.length, 4);
+  assert.match(run(["thread", id]), /person: a castle \{point 300,200\} and a road \{path 300,200 420,260\}/);
+  assert.match(run(["read"]), /threads not resolved: 1/);
+});
+
+test("a bad mark exits 1 with the markup error", () => {
+  const r = fail(["tell", "oops {point x,y}"]);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /^codapple: "x,y" is not x,y/);
+});

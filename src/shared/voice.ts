@@ -6,8 +6,9 @@ import type { Word } from "./protocol.js";
 
 /**
  * Interleave words and marks by time. A mark goes after every word that
- * started before it, so "put a castle here [point]" holds when the point
- * lands while "here" is said or just after.
+ * started strictly before it (a mark at a word's very start goes before that
+ * word), so "put a castle here [point]" holds when the point lands while
+ * "here" is said or just after.
  */
 export function interleave(words: readonly Word[], marks: readonly Mark[]): Part[] {
   const byTime = [...marks].sort((a, b) => (a.t ?? 0) - (b.t ?? 0));
