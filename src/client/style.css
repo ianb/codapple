@@ -86,8 +86,11 @@ button { font: inherit; color: inherit; }
 .composer { border-top: 1px solid var(--line); padding: 8px 10px 10px; background: #fff; }
 .composer .to { font-size: 12px; color: var(--muted); margin-bottom: 4px; display: flex; gap: 8px; }
 .composer .segments { min-height: 60px; max-height: 180px; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; cursor: text; line-height: 1.6; }
-.seg-text { outline: none; white-space: pre-wrap; min-width: 4px; display: inline; }
-.seg-text:last-of-type:empty::before { content: "Say what you want…"; color: #b5ada2; }
+.seg-text { outline: none; white-space: pre-wrap; min-width: 4px; display: inline; caret-color: var(--accent); }
+/* An empty inline span has no height, and Chrome draws no caret in it. */
+.seg-text:empty { display: inline-block; min-width: 2px; min-height: 1.6em; vertical-align: top; }
+.composer .segments:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px rgb(214 51 108 / 15%); }
+.seg-text:last-of-type:empty::before { content: "Say what you want…"; color: #b5ada2; pointer-events: none; }
 .live { color: var(--muted); }
 .composer .actions { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 .composer .hint { flex: 1; font-size: 12px; color: var(--muted); }
@@ -108,3 +111,4 @@ button { font: inherit; color: inherit; }
 .chat .message { max-width: 88%; padding: 6px 10px; border-radius: 10px; background: #fff; border: 1px solid var(--line); }
 .chat .message.by-person { align-self: flex-end; background: #fff7f0; }
 .chat-state { margin-top: 8px; align-self: center; }
+.toolbar .off { opacity: 0.4; }

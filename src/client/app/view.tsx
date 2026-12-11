@@ -160,6 +160,7 @@ function Stage({ m, d, paint, shownMarks }: { m: Model; d: D; paint: Paint; show
   const tool = m.tool;
   const brush = tool.mode === "paint" ? (m.sizes[tool.layer] ?? kind.layers.find((l) => l.id === tool.layer)?.size ?? 20) : 0;
   const scale = m.view.scale;
+  const guides = !m.layersShown.render ? 1 : tool.mode === "paint" || tool.mode === "label" ? m.layersShown.paint : 0;
   const cursor = tool.mode === "pan" || g?.kind === "pan" ? "grab" : tool.mode === "label" ? "text" : "crosshair";
   return (
     <div class="stage" ref={ref} style={{ cursor }} onPointerDown={pointer("down")} onPointerMove={pointer("move")} onPointerUp={pointer("up")} onPointerLeave={() => d({ type: "pointer", phase: "leave", x: 0, y: 0, t: now() })}>
@@ -167,13 +168,14 @@ function Stage({ m, d, paint, shownMarks }: { m: Model; d: D; paint: Paint; show
         <div class="base" style={{ background: kind.base.color }} />
         {m.layersShown.render && <SketchHost version={m.work!.sketch.version} width={info.width} height={info.height} d={d} />}
         <svg class="overlay" width={info.width} height={info.height} viewBox={`0 0 ${info.width} ${info.height}`}>
-          <g class="paint" opacity={m.layersShown.paint}>
+          {/* Over the drawing, the person's paint and labels are guides for painting: shown while a paint or label tool is in hand, out of the way otherwise. */}
+          <g class="paint" opacity={guides}>
             {kind.layers.map((layer) => {
               const strokes = [...(paint.layers[layer.id] ?? []), ...(g?.kind === "paint" && g.layer === layer.id ? [g.stroke] : [])];
               return <LayerPaint key={layer.id} layer={layer} strokes={strokes} width={info.width} height={info.height} />;
             })}
           </g>
-          <g class="labels">
+          <g class="labels" opacity={guides}>
             {paint.labels.map((l) => (
               <text key={l.id} data-label={l.id} x={l.at[0]} y={l.at[1]} text-anchor="middle" dominant-baseline="central" class="label">
                 {l.text}
@@ -259,17 +261,14 @@ function Toolbar({ m, d }: { m: Model; d: D }): JSX.Element {
             `Paint ${l.label.toLowerCase()}`,
           ),
         )}
-        {t.mode === "paint" && (
-          <>
-            <label class="check">
-              <input type="checkbox" checked={t.erase} onChange={(e) => d({ type: "tool", tool: { ...t, erase: e.currentTarget.checked } })} /> erase
-            </label>
-            <label class="slider">
-              size
-              <input type="range" min={2} max={160} value={m.sizes[t.layer] ?? layer?.size ?? 20} onInput={(e) => d({ type: "size", layer: t.layer, size: Number(e.currentTarget.value) })} />
-            </label>
-          </>
-        )}
+        {/* Always there, so the sidebar does not move; they act on the paint tool, and are dimmed without one. */}
+        <label class={`check ${t.mode === "paint" ? "" : "off"}`}>
+          <input type="checkbox" disabled={t.mode !== "paint"} checked={t.mode === "paint" && t.erase} onChange={(e) => t.mode === "paint" && d({ type: "tool", tool: { ...t, erase: e.currentTarget.checked } })} /> erase
+        </label>
+        <label class={`slider ${t.mode === "paint" ? "" : "off"}`}>
+          size
+          <input type="range" min={2} max={160} disabled={t.mode !== "paint"} value={t.mode === "paint" ? (m.sizes[t.layer] ?? layer?.size ?? 20) : 20} onInput={(e) => t.mode === "paint" && d({ type: "size", layer: t.layer, size: Number(e.currentTarget.value) })} />
+        </label>
         {btn({ mode: "label" }, "A  Label", "Place a name on the picture")}
       </div>
       <div class="group">
@@ -295,7 +294,7 @@ function Toolbar({ m, d }: { m: Model; d: D }): JSX.Element {
         <label class="check">
           <input type="checkbox" checked={m.layersShown.render} onChange={(e) => d({ type: "show", render: e.currentTarget.checked })} /> drawing
         </label>
-        <label class="slider">
+        <label class="slider" title="How strongly your paint and labels show over the drawing while a paint or label tool is selected">
           paint
           <input type="range" min={0} max={100} value={Math.round(m.layersShown.paint * 100)} onInput={(e) => d({ type: "show", paint: Number(e.currentTarget.value) / 100 })} />
         </label>
