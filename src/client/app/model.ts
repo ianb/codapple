@@ -162,7 +162,7 @@ export function initModel(flags: Flags): Model {
     view: { x: 0, y: 0, scale: 1 },
     stage: null,
     fitted: true,
-    layersShown: { paint: 0.55, render: true },
+    layersShown: { paint: 0.3, render: true },
     composer: EMPTY_COMPOSER,
     panel: "threads",
     focus: null,

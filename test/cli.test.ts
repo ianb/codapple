@@ -81,7 +81,10 @@ test("the lifecycle: claim, say, ask, reply, done, accept", () => {
   const done = journal().filter((e): e is StateEntry => e.type === "state" && e.action === "done");
   assert.equal(done.length, 1);
   assert.equal(done[0]!.commit, head);
-  assert.equal(done[0]!.note, "drew the coast");
+  // What was done is an agent message in the thread, with the done commit.
+  const said = journal().filter((e): e is MessageEntry => e.type === "message" && e.by === "agent").at(-1)!;
+  assert.deepEqual(said.parts, [{ text: "drew the coast" }]);
+  assert.equal(said.commit, head);
 
   assert.equal(run(["accept", thread]).trim(), `${thread}: resolved`);
 });

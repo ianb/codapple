@@ -45,8 +45,8 @@ the agent's:
   say <text> [--thread t]       a message (in a thread, or a new one of the agent's own)
   show <png> [--thread t] [--caption c]   a picture in a thread (copied into assets/)
   ask <thread> <text>           -> question: ask the person something
-  done <thread> <text>          commit the work, then -> done, naming that commit
-  decline <thread> <text>       -> declined, saying why
+  done <thread> <text>          commit the work, say what you did (marks welcome), then -> done
+  decline <thread> <text>       say why, then -> declined
   progress <text> [--thread t]  what you are doing now (shown live)
   render [--thread t] [--paint] [--out dir]
                                 render the sketch with dapple; prints the frame's path. --thread draws that
@@ -86,6 +86,13 @@ function act(dir: string, thread: string, action: Action, by: Who, note: string,
   const to = transition(findThread(dir, thread), action, by);
   appendEntry(dir, { type: "state", thread, by, action, to, ...(note === "" ? {} : { note }) }, commit === undefined ? {} : { commit });
   console.log(`${thread}: ${to}`);
+}
+
+/** A commit subject from an agent's message: its first sentence, marks removed, at most 72 characters. */
+export function commitSubject(text: string): string {
+  const plain = text.replace(/\{[^{}]*\}/g, "").replace(/\s+/g, " ").trim();
+  const first = plain.split(/(?<=[.!?])\s/)[0] ?? plain;
+  return first.length <= 72 ? first : `${first.slice(0, 71).trimEnd()}…`;
 }
 
 function threadLine(t: Thread): string {
@@ -271,16 +278,23 @@ export async function main(argv: string[]): Promise<void> {
       return act(dir, thread!, "ask", "agent", "");
     }
     case "decline": {
+      // The reason is a message (marks and all); the state change carries no note.
       const [thread, ...text] = need(args, 2, "a thread id and a reason");
-      return act(dir, thread!, "decline", "agent", text.join(" "));
+      transition(findThread(dir, thread!), "decline", "agent");
+      message(dir, "agent", thread!, text.join(" "));
+      return act(dir, thread!, "decline", "agent", "");
     }
     case "done": {
+      // What was done is a message (its marks show on the canvas); the commit's subject is its first sentence.
       const [thread, ...text] = need(args, 2, "a thread id and what you did");
       const t = findThread(dir, thread!);
       transition(t, "done", "agent");
-      const note = text.join(" ");
-      const commit = commitAll(dir, `${note}\n\nThread ${t.id}: ${t.title}`);
-      return act(dir, thread!, "done", "agent", note, commit);
+      const said = text.join(" ");
+      parseMarkup(said, () => "check"); // a bad mark fails before anything is written
+      const subject = commitSubject(said);
+      const commit = commitAll(dir, `${subject}\n\n${subject === said.trim() ? "" : `${said}\n\n`}Thread ${t.id}: ${t.title}`);
+      appendEntry(dir, { type: "message", id: newId("m"), thread: t.id, by: "agent", ...parseMarkup(said, () => newId("k")) }, { commit });
+      return act(dir, thread!, "done", "agent", "", commit);
     }
     case "say": {
       const text = need(args, 1, "text").join(" ");
