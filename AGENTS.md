@@ -34,8 +34,8 @@ Commands run from this repository's root. Node 24, pnpm, and a dapple clone at
   voice interleaving, `update` as msg scenarios, and the CLI on a real work.
 - `pnpm test:e2e`: a real server with the mock agent and a headless Chrome as
   the person: paint, point, type, send, the agent's sketch change, accept and
-  reopen, state across reload, and talk-and-point through a fake microphone
-  (macOS `say` makes the speech) and whisper.cpp. About 10 s. Set
+  reopen, state across reload, and talking while pointing and painting through
+  a fake microphone (macOS `say` makes the speech) and Parakeet or whisper.cpp. About 10 s. Set
   `CODAPPLE_SHOTS=<dir>` to keep screenshots.
 - `pnpm typecheck`.
 

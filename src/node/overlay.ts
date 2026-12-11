@@ -27,7 +27,7 @@ export const init = base.init;
 export const update = base.update;
 
 type Vec2 = [number, number];
-type Shape = { kind: "point"; at: Vec2 } | { kind: "path"; points: Vec2[] } | { kind: "area"; points: Vec2[] } | { kind: "arrow"; from: Vec2; to: Vec2 };
+type Shape = { kind: "point"; at: Vec2 } | { kind: "path"; points: Vec2[] } | { kind: "area"; points: Vec2[] } | { kind: "arrow"; from: Vec2; to: Vec2 } | { kind: "paint"; size: number; points: Vec2[]; erase?: boolean };
 const MARKS: { shape: Shape; n: number; color: string }[] = ${JSON.stringify(opts.marks.map((s) => ({ shape: s.mark.shape, n: s.n, color: s.color })))};
 const PAINT: { color: string; strokes: { size: number; points: Vec2[]; erase: boolean }[] }[] = ${JSON.stringify(layers)};
 
@@ -47,6 +47,14 @@ function mark(v: View, m: (typeof MARKS)[number]): Drawing[] {
       return [v.curve(m.shape.points, false, line), ...badge(v, m.shape.points[0]!, m.n, m.color)];
     case "area":
       return [v.polygon(m.shape.points, { fill: m.color + "26" }), v.curve(m.shape.points, true, line), ...badge(v, m.shape.points[0]!, m.n, m.color)];
+    case "paint": {
+      // A stroke painted while talking: where the brush went, in the mark's color (dashed when it erased).
+      const at = m.shape.points[0]!;
+      const brush = m.shape.points.length < 2
+        ? v.circle(at[0], at[1], m.shape.size / 2, m.shape.erase === true ? { stroke: m.color, weight: 3, dash: [6, 4] } : { fill: m.color + "59" })
+        : v.curve(m.shape.points, false, m.shape.erase === true ? { ...line, dash: [6, 4] } : { stroke: m.color + "59", weight: m.shape.size, cap: "round", join: "round" });
+      return [brush, ...badge(v, at, m.n, m.color)];
+    }
     case "arrow": {
       const [x1, y1] = m.shape.from;
       const [x2, y2] = m.shape.to;

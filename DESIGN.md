@@ -69,11 +69,19 @@ their own (shown in blue), and the agent can start a thread.
 ### Voice
 
 The browser's speech recognizer gives live text while the person talks; the
-recording goes to the server, which transcribes it with word timings
-(whisper.cpp, local). Marks made while talking carry their time from the
-start of the audio, and are set among the words by time
+recording goes to the server, which transcribes it with word timings, locally:
+Parakeet (parakeet-mlx) when installed, else whisper.cpp
+(`src/server/transcribe.ts`). Marks made while talking carry their time from
+the start of the audio, and are set among the words by time
 (`src/shared/voice.ts`). If the high-quality transcript fails, the live text is
 used, its words spread over the recording's length.
+
+While talking the person can paint as well as point. A stroke is painted as
+usual and is also a `paint` mark in the message. A gesture that lasts (a
+stroke, a dragged path) keeps when it began and ended; when words fall
+between, it becomes a span: the mark where it began, an end part (`{/n}` in
+markup) where it ended. Timing is approximate by a word or so; the agent reads
+the marks in the context of the words and works out what was meant.
 
 ## The journal
 

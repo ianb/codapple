@@ -120,7 +120,7 @@ test("the page's state can be asked for, and survives a reload", async () => {
   assert.deepEqual(toolAfter, { mode: "paint", layer: "mountains", erase: false });
 });
 
-test("talk and point: the recording is transcribed and the mark set among the words", { skip: !existsSync("/usr/bin/say") && "needs macOS say" }, async () => {
+test("talk, point and paint: the recording is transcribed, the point set among the words, the stroke a span", { skip: !existsSync("/usr/bin/say") && "needs macOS say" }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "codapple-voice-"));
   const aiff = join(dir, "speech.aiff");
   const wav = join(dir, "speech.wav");
@@ -132,14 +132,27 @@ test("talk and point: the recording is transcribed and the mark set among the wo
   try {
     const page = voiceOpened.page;
     await settled(page);
-    await drive(page, [{ clickOn: tool({ mode: "mark", shape: "point" }) }, { clickOn: "button.mic" }, { wait: 1200 }, { click: [600, 400] }, { wait: 2600 }, { clickOn: "button.mic.on" }]);
+    await drive(page, [
+      { clickOn: tool({ mode: "mark", shape: "point" }) },
+      { clickOn: "button.mic" },
+      { wait: 1200 },
+      { click: [600, 400] },
+      // Painting while "a road down to the sea" is said.
+      { clickOn: tool({ mode: "paint", layer: "water", erase: false }) },
+      { drag: [[600, 420], [700, 500], [800, 600], [900, 700]], ms: 1200 },
+      { wait: 1200 },
+      { clickOn: "button.mic.on" },
+    ]);
     await page.waitForFunction(() => (window as unknown as { codapple: { model: () => { composer: { recording: unknown; speech: unknown } } } }).codapple.model().composer.speech !== null, undefined, { timeout: 30000 });
-    const composer = await page.evaluate(() => (window as unknown as { codapple: { model: () => { composer: { segments: { text?: string; mark?: string }[]; speech: { stt: string } } } } }).codapple.model().composer);
+    const composer = await page.evaluate(() => (window as unknown as { codapple: { model: () => { composer: { segments: { text?: string; mark?: string; end?: string }[]; marks: { id: string; shape: { kind: string } }[]; speech: { stt: string } } } } }).codapple.model().composer);
     if (SHOTS !== undefined) await page.screenshot({ path: join(SHOTS, "voice-composed.png") });
-    const text = composer.segments.map((s) => s.text ?? "[mark]").join("");
-    assert.equal(composer.speech.stt, "whisper.cpp");
+    const text = composer.segments.map((s) => s.text ?? (s.end !== undefined ? "[/]" : "[mark]")).join("");
+    assert.match(composer.speech.stt, /parakeet|whisper/);
     assert.match(text.toLowerCase(), /castle/);
-    assert.ok(composer.segments.some((s) => s.mark !== undefined), text);
+    assert.deepEqual(composer.marks.map((k) => k.shape.kind), ["point", "paint"], text);
+    // The stroke went on long enough for words to be said inside it.
+    assert.ok(composer.segments.some((s) => s.end !== undefined), text);
+    console.log(`composed: ${text} (${composer.speech.stt})`);
   } finally {
     await voiceOpened.close();
     await voiceServed.close();

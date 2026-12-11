@@ -80,6 +80,7 @@ button { font: inherit; color: inherit; }
 .state-note { font-size: 12px; color: var(--muted); margin-top: 6px; font-style: italic; }
 .chip { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; padding: 0 6px; margin: 0 2px; border-radius: 9px; background: #f3d9e2; color: #a61e4d; vertical-align: baseline; cursor: pointer; }
 .by-agent .chip { background: #d0ebff; color: #1864ab; }
+.chip.span-end { padding: 0 4px; border-radius: 3px 9px 9px 3px; opacity: 0.8; cursor: default; }
 .chip .x { border: none; background: none; padding: 0 0 0 2px; cursor: pointer; color: inherit; }
 
 .composer { border-top: 1px solid var(--line); padding: 8px 10px 10px; background: #fff; }

@@ -20,7 +20,14 @@ const AGENT_MARK_COLOR = "#1c7ed6";
 
 /** The composer's marks, numbered after `start` (the marks already in the thread it replies to). */
 function composerMarkNumbers(m: Model, start: number): Map<string, number> {
-  return markNumbers([{ parts: m.composer.segments.map((s) => ("mark" in s ? { mark: s.mark } : { text: s.text })) }], start);
+  return markNumbers([{ parts: m.composer.segments.map((s) => ("mark" in s ? { mark: s.mark } : { text: "" })) }], start);
+}
+
+/** What a mark's chip says: its shape, or for a stroke painted while talking, its layer. */
+function chipName(shape: Shape | undefined): string {
+  if (shape === undefined) return "mark";
+  if (shape.kind === "paint") return shape.erase === true ? `erase ${shape.layer}` : shape.layer;
+  return shape.kind;
 }
 
 function pts(points: readonly Vec2[]): string {
@@ -81,6 +88,20 @@ function shapeEl(shape: Shape, color: string, label: string, key: string, scale:
           {badge(shape.points[0]!)}
         </g>
       );
+    case "paint": {
+      // The stroke itself is in the paint; the mark outlines where it went, so it reads as this message's.
+      const first = shape.points[0]!;
+      return (
+        <g key={key} data-mark={key}>
+          {shape.points.length === 1 ? (
+            <circle cx={first[0]} cy={first[1]} r={shape.size / 2} fill="none" stroke={color} stroke-width={w} stroke-dasharray={`${4 / scale} ${3 / scale}`} />
+          ) : (
+            <polyline points={pts(shape.points)} fill="none" stroke={color} stroke-opacity={0.35} stroke-width={shape.size} stroke-linecap="round" stroke-linejoin="round" />
+          )}
+          {badge(first)}
+        </g>
+      );
+    }
     case "arrow": {
       const [x1, y1] = shape.from;
       const [x2, y2] = shape.to;
@@ -308,10 +329,11 @@ function MessageView({ msg, focus, d, numbers }: { msg: MessageEntry; focus: boo
             const mark = msg.marks.find((k) => k.id === p.mark);
             return (
               <span key={i} class={`chip ${focus ? "lit" : ""}`} title={mark?.shape.kind} onClick={() => d({ type: "focus", thread: msg.thread })}>
-                {numbers.get(p.mark)} {mark?.shape.kind}
+                {numbers.get(p.mark)} {chipName(mark?.shape)}
               </span>
             );
           }
+          if ("end" in p) return <span key={i} class="chip span-end" title="the words before this were said while drawing it">/{numbers.get(p.end)}</span>;
           return (
             <figure key={i}>
               <img src={`/${p.image}`} alt={p.caption ?? ""} />
@@ -414,9 +436,13 @@ function Composer({ m, d }: { m: Model; d: D }): JSX.Element {
                 if (el !== null && el.textContent !== s.text && document.activeElement !== el) el.textContent = s.text;
               }}
             />
+          ) : "end" in s ? (
+            <span key={`${c.gen}-${i}`} class="chip lit span-end" title="the words before this were said while drawing it">
+              /{numbers.get(s.end)}
+            </span>
           ) : (
             <span key={`${c.gen}-${i}`} class="chip lit" data-chip={s.mark}>
-              {numbers.get(s.mark)} {c.marks.find((k) => k.id === s.mark)?.shape.kind}
+              {numbers.get(s.mark)} {chipName(c.marks.find((k) => k.id === s.mark)?.shape)}
               <button class="x" title="remove" onClick={() => d({ type: "composeRemoveMark", mark: s.mark })}>
                 ×
               </button>
@@ -431,7 +457,7 @@ function Composer({ m, d }: { m: Model; d: D }): JSX.Element {
         )}
       </div>
       <div class="actions">
-        <span class="hint">{rec?.state === "recording" ? "talk, and point at the picture as you go" : "type, and use the Point-at tools to put marks in your message"}</span>
+        <span class="hint">{rec?.state === "recording" ? "talk, and paint or point as you go" : "type, and use the Point-at tools to put marks in your message"}</span>
         {rec === null ? (
           <button class="mic" title="Talk and point" onClick={() => d({ type: "voiceStart", t: now() })}>
             🎙 talk

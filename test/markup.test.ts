@@ -49,7 +49,7 @@ test("errors", () => {
   assert.throws(() => parse("{path 1,2}"), /\{path\} needs at least 2 points, got 1/);
   assert.throws(() => parse("{area 1,2 3,4}"), /\{area\} needs at least 3 points, got 2/);
   assert.throws(() => parse("{arrow 1,2}"), /\{arrow\} needs at least 2 points, got 1/);
-  assert.throws(() => parse("{star 1,2}"), /unknown mark \{star 1,2\}: use point, path, area, arrow or image/);
+  assert.throws(() => parse("{star 1,2}"), /unknown mark \{star 1,2\}: use point, path, area, arrow, paint, erase or image/);
   assert.throws(() => parse("{}"), MarkupError);
 });
 
@@ -85,4 +85,27 @@ test("paths of exactly 6 points are not shortened", () => {
 test("an empty coordinate is an error, not zero", () => {
   assert.throws(() => parseMarkup("{point 1,}", () => "k"), /is not x,y/);
   assert.throws(() => parseMarkup("{point ,}", () => "k"), /is not x,y/);
+});
+
+test("paint and erase marks: layer, brush size, points", () => {
+  const r = parse("wider {paint water 24px 1,2 3,4} and {erase land 10px 5,5}");
+  assert.deepEqual(r.marks.map((m) => m.shape), [
+    { kind: "paint", layer: "water", size: 24, points: [[1, 2], [3, 4]] },
+    { kind: "paint", layer: "land", size: 10, points: [[5, 5]], erase: true },
+  ]);
+  assert.equal(formatMessage(r), "wider {paint water 24px 1,2 3,4} and {erase land 10px 5,5}");
+  assert.throws(() => parse("{paint water 1,2}"), /<size>px/);
+  const long = { parts: [{ mark: "p" }], marks: [{ id: "p", shape: { kind: "paint" as const, layer: "water", size: 24, points: Array.from({ length: 8 }, (_, i): [number, number] => [i, 0]) } }] };
+  assert.equal(formatMessage(long), "{paint water 24px of 8 points, from 0,0 to 7,0, within 0,0..7,0}");
+});
+
+test("a span's end is {/n}: numbered by [n] before its mark, or by the marks' order", () => {
+  const r = parse("make {point 1,1} the river [7]{path 0,0 9,9} wider down to the sea{/7}");
+  assert.deepEqual(r.parts, [{ text: "make " }, { mark: "k1" }, { text: " the river " }, { mark: "k2" }, { text: " wider down to the sea" }, { end: "k2" }]);
+  assert.deepEqual(parse("{point 1,1} {path 0,0 9,9} a{/2}").parts.at(-1), { end: "k2" });
+  assert.throws(() => parse("a{/1}"), MarkupError);
+  // Formatted: numbered by place without `numbers`, by the thread's numbers with them; it parses back the same.
+  assert.equal(formatMessage(r), "make {point 1,1} the river [2]{path 0,0 9,9} wider down to the sea{/2}");
+  assert.equal(formatMessage(r, { numbers: new Map([["k1", 4], ["k2", 5]]) }), "make [4]{point 1,1} the river [5]{path 0,0 9,9} wider down to the sea{/5}");
+  assert.deepEqual(parse(formatMessage(r)), r);
 });

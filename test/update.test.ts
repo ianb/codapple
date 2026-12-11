@@ -258,21 +258,85 @@ test("voice: recording marks are not put in the composer's segments while record
 });
 
 test("voice: stop moves to transcribing with the duration and live text", () => {
-  const a = fold(plain(), [{ type: "voiceStart", t: 1000 }, { type: "voiceLive", final: "hello", interim: "wor" }, { type: "voiceStop", t: 4000 }]);
+  const a = fold(plain(), [{ type: "tool", tool: { mode: "label" } }, { type: "voiceStart", t: 1000 }, { type: "voiceLive", final: "hello", interim: "wor" }, { type: "voiceStop", t: 4000 }]);
   const { toolBefore, ...recording } = a.m.composer.recording!;
   assert.deepEqual(recording, { startedAt: 1000, live: { final: "hello wor", interim: "" }, state: "transcribing", durationMs: 3000 });
   assert.ok(a.fx.some((e) => e.type === "upload")); // stop uploads the audio
-  // The paint tool came back when talking stopped.
+  // The label tool came back when talking stopped.
   assert.deepEqual(a.m.tool, toolBefore);
-  assert.equal(a.m.tool.mode, "paint");
+  assert.equal(a.m.tool.mode, "label");
 });
 
-test("voice: while talking a click points, even from a paint tool", () => {
-  const a = fold(plain(), [{ type: "voiceStart", t: 1000 }]);
-  assert.deepEqual(a.m.tool, { mode: "mark", shape: "point" });
-  const b = fold(a.m, [ptr("down", 50, 60, 1500), ptr("up", 50, 60, 1510)]);
-  assert.equal(b.m.composer.marks.length, 1);
-  assert.deepEqual(b.m.paint, a.m.paint);
+test("voice: while talking a label or pan tool points; a paint tool keeps painting", () => {
+  for (const tool of [{ mode: "label" }, { mode: "pan" }] as const) {
+    const a = fold(plain(), [{ type: "tool", tool }, { type: "voiceStart", t: 1000 }]);
+    assert.deepEqual(a.m.tool, { mode: "mark", shape: "point" });
+    const b = fold(a.m, [ptr("down", 50, 60, 1500), ptr("up", 50, 60, 1510)]);
+    assert.equal(b.m.composer.marks.length, 1);
+    assert.deepEqual(b.m.paint, a.m.paint);
+  }
+  const p = fold(plain(), [{ type: "voiceStart", t: 1000 }]);
+  assert.equal(p.m.tool.mode, "paint");
+  assert.equal(p.m.composer.recording!.toolBefore, undefined);
+});
+
+const said = [
+  { text: "make", start: 0, end: 200 },
+  { text: "the", start: 300, end: 400 },
+  { text: "river", start: 500, end: 800 },
+  { text: "wider", start: 900, end: 1200 },
+  { text: "down", start: 1300, end: 1500 },
+  { text: "to", start: 1600, end: 1700 },
+  { text: "the", start: 1800, end: 1900 },
+  { text: "sea", start: 2000, end: 2400 },
+];
+
+function transcribedWith(m: Model, words: typeof said): Run {
+  const a = fold(m, [{ type: "voiceStop", t: 4000 }]);
+  const up = a.fx.find((e) => e.type === "upload") as Extract<Effect, { type: "upload" }>;
+  return fold(a.m, [{ type: "reply", id: up.id, ok: true, data: { text: "", words, stt: "parakeet", audio: "assets/a.webm" } }]);
+}
+
+test("voice: a stroke painted while talking is painted, and is a mark spanning the words said as it was drawn", () => {
+  // Talking starts at 1000; the stroke runs 1850..2850, so over "wider down to the" (900..1800 after the start).
+  const a = fold(plain(), [{ type: "voiceStart", t: 1000 }, ptr("down", 10, 10, 1850), ptr("move", 40, 10, 2400), ptr("up", 80, 10, 2850)]);
+  const stroke = a.m.paint.layers["land"]![0]!;
+  assert.deepEqual(stroke.points, [[10, 10], [40, 10]]);
+  assert.deepEqual(a.m.composer.marks, [{ id: "k-s-1", shape: { kind: "paint", layer: "land", size: stroke.size, points: stroke.points, stroke: stroke.id }, t: 850, end: 1850 }]);
+  const { m } = transcribedWith(a.m, said);
+  assert.deepEqual(m.composer.segments, [{ text: "make the river" }, { mark: "k-s-1" }, { text: " wider down to the" }, { end: "k-s-1" }, { text: " sea " }]);
+  // Placed: the times go.
+  assert.deepEqual(Object.keys(m.composer.marks[0]!), ["id", "shape"]);
+  // Sent, the end is a part of the message.
+  const sent = fold(m, [{ type: "send" }]);
+  const body = http(sent.fx).find((e) => e.path === "/api/message")!.body as { parts: unknown[] };
+  assert.deepEqual(body.parts[3], { end: "k-s-1" });
+});
+
+test("voice: a dragged path spans words too; a quick dab is a mark alone", () => {
+  const a = fold(plain(), [
+    markTool("path"),
+    { type: "voiceStart", t: 1000 },
+    ptr("down", 0, 0, 1450), ptr("move", 50, 50, 1700), ptr("up", 90, 90, 2050),
+    { type: "tool", tool: { mode: "paint", layer: "land", erase: false } },
+    ptr("down", 5, 5, 3020), ptr("up", 5, 5, 3040),
+  ]);
+  const { m } = transcribedWith(a.m, said);
+  const [path, dab] = m.composer.marks;
+  assert.equal(path!.shape.kind, "path");
+  assert.equal(dab!.shape.kind, "paint");
+  assert.deepEqual(m.composer.segments, [{ text: "make the" }, { mark: path!.id }, { text: " river wider" }, { end: path!.id }, { text: " down to the sea" }, { mark: dab!.id }, { text: " " }]);
+});
+
+test("voice: undoing a stroke while talking takes its mark out; removing a mark chip takes its end", () => {
+  const a = fold(plain(), [{ type: "voiceStart", t: 1000 }, ptr("down", 10, 10, 1100), ptr("move", 60, 10, 1200), ptr("up", 90, 10, 1300), { type: "undo" }]);
+  assert.deepEqual(a.m.composer.marks, []);
+  const b = fold(plain(), [{ type: "voiceStart", t: 1000 }, ptr("down", 10, 10, 1400), ptr("move", 60, 10, 1600), ptr("up", 90, 10, 2300)]);
+  const { m } = transcribedWith(b.m, said);
+  const id = m.composer.marks[0]!.id;
+  assert.ok(m.composer.segments.some((s) => "end" in s));
+  const c = fold(m, [{ type: "composeRemoveMark", mark: id }]);
+  assert.ok(!c.m.composer.segments.some((s) => "end" in s || "mark" in s));
 });
 
 test("labels: a click elsewhere keeps the open label's text; emptying a label removes it", () => {

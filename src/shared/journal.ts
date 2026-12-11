@@ -17,13 +17,25 @@ export type Shape =
   | { kind: "point"; at: Vec2 }
   | { kind: "path"; points: Vec2[] }
   | { kind: "area"; points: Vec2[] }
-  | { kind: "arrow"; from: Vec2; to: Vec2 };
+  | { kind: "arrow"; from: Vec2; to: Vec2 }
+  /** A brush stroke painted while talking: it is in the paint too (`stroke` is its id there); `erase` when it rubbed out. */
+  | { kind: "paint"; layer: string; size: number; points: Vec2[]; erase?: boolean; stroke?: string };
 
-/** A mark: a shape, when it was made (ms from the message's start; voice uses it to place the mark among the words). */
-export type Mark = { id: string; shape: Shape; t?: number };
+/**
+ * A mark: a shape, and, while it waits in a recording, when it was made: `t`
+ * when the gesture began and `end` when it ended (ms from the recording's
+ * start). Voice uses them to set the mark among the words, and a gesture that
+ * lasted while words were said becomes a span: the mark where it began, an
+ * end part where it ended.
+ */
+export type Mark = { id: string; shape: Shape; t?: number; end?: number };
 
-/** One piece of a message: words, a mark (by id), or a picture (an asset path in the work). */
-export type Part = { text: string } | { mark: string } | { image: string; caption?: string };
+/**
+ * One piece of a message: words, a mark (by id), the end of a mark's span (the
+ * words between the mark and its end were said while the gesture went on), or
+ * a picture (an asset path in the work).
+ */
+export type Part = { text: string } | { mark: string } | { end: string } | { image: string; caption?: string };
 
 export type Speech = {
   /** The browser's live transcript, before the high-quality pass replaced it. */
@@ -101,7 +113,7 @@ export class JournalError extends Error {
 export function plainText(m: Pick<MessageEntry, "parts" | "marks">): string {
   const marks = new Map(m.marks.map((k) => [k.id, k]));
   return m.parts
-    .map((p) => ("text" in p ? p.text : "mark" in p ? `[${marks.get(p.mark)?.shape.kind ?? "mark"}]` : "[image]"))
+    .map((p) => ("text" in p ? p.text : "mark" in p ? `[${marks.get(p.mark)?.shape.kind ?? "mark"}]` : "end" in p ? "" : "[image]"))
     .join("")
     .replace(/\s+/g, " ")
     .trim();

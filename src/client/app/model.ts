@@ -7,7 +7,8 @@ import type { Kind } from "../../shared/kinds.js";
 import type { ServerEvent, TranscribeResult, WorkSnapshot } from "../../shared/protocol.js";
 import type { Paint, Stroke } from "../../shared/work.js";
 
-export type MarkShape = Shape["kind"];
+/** The shapes the Point-at tools make (a paint mark comes from painting while talking). */
+export type MarkShape = Exclude<Shape["kind"], "paint">;
 
 export type Tool =
   | { mode: "paint"; layer: string; erase: boolean }
@@ -17,8 +18,8 @@ export type Tool =
 
 export type View = { x: number; y: number; scale: number };
 
-/** A composer segment: words being typed, or a mark placed while composing. */
-export type Segment = { text: string } | { mark: string };
+/** A composer segment: words being typed, a mark placed while composing, or the end of a mark's span (from talking). */
+export type Segment = { text: string } | { mark: string } | { end: string };
 
 export type Recording = {
   /** ms on the page clock when recording started; marks are timed from here. */
@@ -27,7 +28,7 @@ export type Recording = {
   state: "recording" | "transcribing";
   /** How long it ran, set when it stops; the live-text fallback spreads its words over this. */
   durationMs?: number;
-  /** The tool before talking began: a click while talking points, then this tool comes back. */
+  /** The tool before talking began, when talking changed it (a label or pan tool points while talking; paint and point tools stay). */
   toolBefore?: Tool;
 };
 
@@ -47,7 +48,8 @@ export type Composer = {
 
 /** A drag in progress on the canvas. */
 export type Gesture =
-  | { kind: "paint"; stroke: Stroke; layer: string }
+  /** `t` is when the stroke began (page clock), for a stroke painted while talking. */
+  | { kind: "paint"; stroke: Stroke; layer: string; t: number }
   | { kind: "mark"; shape: MarkShape; points: Vec2[]; t: number }
   /** `from` is in screen pixels: a pan moves the view by the pointer's screen travel. */
   | { kind: "pan"; from: Vec2; view: View };
@@ -194,7 +196,7 @@ export function initModel(flags: Flags): Model {
 
 /** The parts of what the composer holds, for sending. */
 export function composerParts(c: Composer): Part[] {
-  return c.segments.filter((s) => !("text" in s) || s.text !== "").map((s) => ("text" in s ? { text: s.text } : { mark: s.mark }));
+  return c.segments.filter((s) => !("text" in s) || s.text !== "").map((s): Part => ("text" in s ? { text: s.text } : "mark" in s ? { mark: s.mark } : { end: s.end }));
 }
 
 /** The parts of the model a page keeps across a reload (the work itself comes again from the server). */

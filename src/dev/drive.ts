@@ -7,7 +7,8 @@ import type { Vec2 } from "../shared/journal.js";
 
 export type Step =
   | { dispatch: unknown }
-  | { drag: Vec2[] }
+  /** A drag through the points; with `ms`, spread over that long (a stroke painted while talking). */
+  | { drag: Vec2[]; ms?: number }
   | { click: Vec2 }
   | { clickOn: string }
   | { type: string }
@@ -40,7 +41,11 @@ export async function drive(page: Page, steps: readonly Step[], onShot: (name: s
       const pts = await Promise.all(step.drag.map((p) => screenPoint(page, p)));
       await page.mouse.move(pts[0]![0], pts[0]![1]);
       await page.mouse.down();
-      for (const p of pts.slice(1)) await page.mouse.move(p[0], p[1], { steps: 4 });
+      const pause = step.ms === undefined ? 0 : step.ms / Math.max(1, pts.length - 1);
+      for (const p of pts.slice(1)) {
+        await page.mouse.move(p[0], p[1], { steps: 4 });
+        if (pause > 0) await page.waitForTimeout(pause);
+      }
       await page.mouse.up();
     } else if ("click" in step) {
       const [x, y] = await screenPoint(page, step.click);

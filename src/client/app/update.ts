@@ -8,7 +8,7 @@ import { KINDS } from "../../shared/kinds.js";
 import type { TranscribeResult, WorkSnapshot } from "../../shared/protocol.js";
 import type { Paint, Stroke } from "../../shared/work.js";
 import { interleave, spreadWords } from "../../shared/voice.js";
-import type { Composer, Effect, Model, Msg, Recording, Segment } from "./model.js";
+import type { Composer, Effect, MarkShape, Model, Msg, Recording, Segment } from "./model.js";
 import { EMPTY_COMPOSER, composerParts } from "./model.js";
 
 /** Paint saves this long after the last stroke, so a burst of strokes is one commit. */
@@ -59,10 +59,12 @@ function savePaint(m: Model): Result {
   ];
 }
 
-function addMark(m: Model, shape: Shape, t: number): Result {
+/** Add a mark to the composer; `t` and `end` are page-clock times of the gesture, kept relative to the recording while talking. */
+function addMark(m: Model, shape: Shape, t: number, end?: number): Result {
   const [id, m2] = fresh(m, "k");
   const c = m2.composer;
-  const mark: Mark = { id, shape, ...(c.recording !== null ? { t: Math.max(0, t - c.recording.startedAt) } : {}) };
+  const r = c.recording;
+  const mark: Mark = { id, shape, ...(r !== null ? { t: Math.max(0, t - r.startedAt), ...(end === undefined ? {} : { end: Math.max(0, end - r.startedAt) }) } : {}) };
   if (c.recording !== null) return [{ ...m2, composer: { ...c, marks: [...c.marks, mark] } }, []];
   // Typed: the mark goes where the caret is (at the end when there is none), and the caret follows it.
   const at = c.caret !== null && c.caret.index < c.segments.length ? c.caret : null;
@@ -78,7 +80,7 @@ function addMark(m: Model, shape: Shape, t: number): Result {
   return [{ ...m2, composer: { ...c, marks: [...c.marks, mark], segments, caret: { index: at.index + 2, offset: 1 }, gen: c.gen + 1 } }, [{ type: "focusComposer" }]];
 }
 
-function shapeOf(kind: Model["tool"] extends infer T ? (T extends { mode: "mark"; shape: infer S } ? S : never) : never, points: Vec2[], slop: number): Shape {
+function shapeOf(kind: MarkShape, points: Vec2[], slop: number): Shape {
   const first = points[0]!;
   const last = points.at(-1)!;
   const moved = points.some((p) => dist(p, first) > slop);
@@ -144,7 +146,7 @@ export function update(m: Model, msg: Msg): Result {
             const [id, m2] = fresh(m, "s");
             const size = m.sizes[m.tool.layer] ?? m.kind?.layers.find((l) => l.id === (m.tool as { layer: string }).layer)?.size ?? 20;
             const stroke: Stroke = { id, size, points: [round(p)], ...(m.tool.erase ? { erase: true } : {}) };
-            return [{ ...m2, gesture: { kind: "paint", stroke, layer: m.tool.layer } }, []];
+            return [{ ...m2, gesture: { kind: "paint", stroke, layer: m.tool.layer, t: msg.t } }, []];
           }
           case "mark":
             return [{ ...m, gesture: { kind: "mark", shape: m.tool.shape, points: [p], t: msg.t } }, []];
@@ -188,10 +190,16 @@ export function update(m: Model, msg: Msg): Result {
           return [done, []];
         case "paint": {
           const layers = { ...done.paint.layers, [g.layer]: [...(done.paint.layers[g.layer] ?? []), g.stroke] };
-          return setPaint(done, { ...done.paint, layers }, msg.t);
+          const [painted, fx] = setPaint(done, { ...done.paint, layers }, msg.t);
+          if (painted.composer.recording?.state !== "recording") return [painted, fx];
+          // Painting while talking: the stroke is in the paint, and in the message as a mark spanning the words said while it was drawn.
+          const s = g.stroke;
+          const shape: Shape = { kind: "paint", layer: g.layer, size: s.size, points: s.points, stroke: s.id, ...(s.erase === true ? { erase: true } : {}) };
+          const [marked, fx2] = addMark(painted, shape, g.t, msg.t);
+          return [marked, [...fx, ...fx2]];
         }
         case "mark":
-          return addMark(done, shapeOf(g.shape, g.shape === "arrow" ? [g.points[0]!, ...g.points.slice(1), p] : [...g.points, p], CLICK_SLOP / m.view.scale), g.t);
+          return addMark(done, shapeOf(g.shape, g.shape === "arrow" ? [g.points[0]!, ...g.points.slice(1), p] : [...g.points, p], CLICK_SLOP / m.view.scale), g.t, msg.t);
       }
       return [done, []];
     }
@@ -219,7 +227,7 @@ export function update(m: Model, msg: Msg): Result {
       const prev = m.undo.at(-1);
       if (prev === undefined) return [m, []];
       const next: Model = { ...m, paint: prev, undo: m.undo.slice(0, -1), redo: [...m.redo, m.paint], paintChangedAt: m.paintChangedAt ?? 0 };
-      return savePaintSoon(next);
+      return savePaintSoon(dropUnpainted(next));
     }
     case "redo": {
       const nextPaint = m.redo.at(-1);
@@ -238,7 +246,7 @@ export function update(m: Model, msg: Msg): Result {
       return [{ ...m, composer: { ...m.composer, segments } }, []];
     }
     case "composeRemoveMark": {
-      const segments = m.composer.segments.filter((s) => !("mark" in s) || s.mark !== msg.mark);
+      const segments = m.composer.segments.filter((s) => !(("mark" in s && s.mark === msg.mark) || ("end" in s && s.end === msg.mark)));
       return [{ ...m, composer: { ...m.composer, segments: mergeText(segments), marks: m.composer.marks.filter((k) => k.id !== msg.mark), gen: m.composer.gen + 1 } }, []];
     }
     case "composeThread":
@@ -275,9 +283,11 @@ export function update(m: Model, msg: Msg): Result {
 
     case "voiceStart": {
       if (m.composer.recording !== null) return [m, []];
-      // While talking, a click points: a paint, label or pan tool becomes the point mark until talking stops.
-      const pointing = m.tool.mode === "mark";
+      // While talking, painting paints (each stroke goes in the message too) and the Point-at tools point;
+      // a label or pan tool becomes the point mark until talking stops.
+      const pointing = m.tool.mode === "mark" || m.tool.mode === "paint";
       const recording: Recording = { startedAt: msg.t, live: { final: "", interim: "" }, state: "recording", ...(pointing ? {} : { toolBefore: m.tool }) };
+      // (A paint tool keeps painting: its strokes become paint marks with spans.)
       return [{ ...m, labelDraft: null, tool: pointing ? m.tool : { mode: "mark", shape: "point" }, composer: { ...m.composer, recording } }, [{ type: "voice", action: "start" }]];
     }
     case "voiceStarted": {
@@ -285,7 +295,7 @@ export function update(m: Model, msg: Msg): Result {
       if (r === null || r.state !== "recording") return [m, []];
       // Marks made before the audio began keep their order, at time zero.
       const shift = msg.t - r.startedAt;
-      const marks = m.composer.marks.map((k) => (k.t === undefined ? k : { ...k, t: Math.max(0, k.t - shift) }));
+      const marks = m.composer.marks.map((k) => (k.t === undefined ? k : { ...k, t: Math.max(0, k.t - shift), ...(k.end === undefined ? {} : { end: Math.max(0, k.end - shift) }) }));
       return [{ ...m, composer: { ...m.composer, marks, recording: { ...r, startedAt: msg.t } } }, []];
     }
     case "voiceLive": {
@@ -302,7 +312,7 @@ export function update(m: Model, msg: Msg): Result {
     }
     case "voiceCancel":
     case "voiceError": {
-      // Marks made while talking belong to words that will not come: they go too.
+      // Marks made while talking belong to words that will not come: they go too (strokes stay painted).
       const r = m.composer.recording;
       const composer = { ...m.composer, recording: null, marks: r === null ? m.composer.marks : m.composer.marks.filter((k) => k.t === undefined) };
       const next = { ...m, composer, tool: r?.toolBefore ?? m.tool };
@@ -401,6 +411,15 @@ function savePaintSoon(m: Model): Result {
   return [m, [{ type: "later", ms: SAVE_AFTER_MS, msg: { type: "tick", t: (m.paintChangedAt ?? 0) + SAVE_AFTER_MS } }]];
 }
 
+/** While talking, a stroke that undo took away leaves the message too. */
+function dropUnpainted(m: Model): Model {
+  const c = m.composer;
+  if (c.recording === null) return m;
+  const painted = new Set(Object.values(m.paint.layers).flatMap((ss) => ss.map((s) => s.id)));
+  const marks = c.marks.filter((k) => k.t === undefined || k.shape.kind !== "paint" || k.shape.stroke === undefined || painted.has(k.shape.stroke));
+  return marks.length === c.marks.length ? m : { ...m, composer: { ...c, marks } };
+}
+
 function mergeText(segments: Segment[]): Segment[] {
   const out: Segment[] = [];
   for (const s of segments) {
@@ -414,12 +433,12 @@ function mergeText(segments: Segment[]): Segment[] {
 /** The composer after a recording: the words and the marks made while talking, interleaved by time. */
 function voiceComposer(c: Composer, words: ReturnType<typeof spreadWords>, speech: Composer["speech"]): Composer {
   const voiceMarks = c.marks.filter((k) => k.t !== undefined);
-  const spoken = interleave(words, voiceMarks).map((p): Segment => ("text" in p ? { text: p.text } : { mark: (p as { mark: string }).mark }));
+  const spoken = interleave(words, voiceMarks).map((p): Segment => ("text" in p ? { text: p.text } : "end" in p ? { end: p.end } : { mark: (p as { mark: string }).mark }));
   // Text typed before the recording stays in front of what was said.
   const before = c.segments.filter((s) => !("text" in s) || s.text.trim() !== "");
   const lead: Segment[] = before.length > 0 ? [...before, { text: " " }] : [];
   // Marks from the recording lose their time once placed, so a later recording times only its own.
-  const marks = c.marks.map((k) => (k.t === undefined ? k : { id: k.id, shape: k.shape }));
+  const marks = c.marks.map((k) => (k.t === undefined && k.end === undefined ? k : { id: k.id, shape: k.shape }));
   return { ...c, recording: null, segments: mergeText([...lead, ...spoken, { text: " " }]), marks, speech, gen: c.gen + 1 };
 }
 

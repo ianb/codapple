@@ -11,6 +11,8 @@ Work only through these, in this folder:
 
 Marks in messages are written inline: {point x,y}, {path x,y x,y …}, {area …}, {arrow x,y x,y}, in work units. Use them when you answer about a place.
 
+When the person talks, they can paint as they go: such a stroke is in their paint and also in the message, as {paint <layer> <size>px x,y …} (or {erase …}). A stroke or a dragged path that went on while they spoke is a span: `[2]{paint water 30px …} wider, down to the sea{/2}` means those words were said while it was drawn. Speech and hands drift apart by a word or so: read a mark and its span together with the words around them, and decide from the sense what they meant.
+
 The thread `chat` is the general chat: talk not tied to a place. Answer it like the others (`say --thread chat`, then `done chat`).
 
 Things that trip agents here:

@@ -57,3 +57,21 @@ test("spreadWords spreads evenly", () => {
   assert.deepEqual(spreadWords("   ", 1000), []);
   assert.deepEqual(spreadWords("", 0), []);
 });
+
+const spanned = (id: string, t: number, end: number): Mark => ({ id, shape: { kind: "path", points: [[0, 0], [1, 1]] }, t, end });
+
+test("a gesture that lasted over words is a span: the mark where it began, an end where it ended", () => {
+  // 250..650: begins before "castle" (400), ends after "here" started (600).
+  assert.deepEqual(interleave(sentence, [spanned("a", 250, 650)]), [{ text: "put a" }, { mark: "a" }, { text: " castle here" }, { end: "a" }]);
+  assert.deepEqual(interleave(sentence, [spanned("a", 100, 450)]), [{ text: "put" }, { mark: "a" }, { text: " a castle" }, { end: "a" }, { text: " here" }]);
+});
+
+test("a span with no words inside is just its mark", () => {
+  assert.deepEqual(interleave(sentence, [spanned("a", 410, 590)]), [{ text: "put a castle" }, { mark: "a" }, { text: " here" }]);
+  assert.deepEqual(interleave(sentence, [spanned("a", 410, 410)]), [{ text: "put a castle" }, { mark: "a" }, { text: " here" }]);
+});
+
+test("one stroke ends before the next begins at the same instant; spans can nest with points", () => {
+  const r = interleave(sentence, [spanned("a", 100, 450), spanned("b", 450, 700), mark("p", 300)]);
+  assert.deepEqual(r, [{ text: "put" }, { mark: "a" }, { text: " a" }, { mark: "p" }, { text: " castle" }, { end: "a" }, { text: " " }, { mark: "b" }, { text: " here" }, { end: "b" }]);
+});
