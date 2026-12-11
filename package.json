@@ -8,16 +8,21 @@
     "node": ">=24"
   },
   "scripts": {
+    "dev": "node --watch-path=src --watch-preserve-output bin/codapple.js dev serve",
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test \"test/**/*.test.ts\""
+    "test": "node --import tsx --test \"test/*.test.ts\"",
+    "test:e2e": "node --import tsx --test --test-concurrency=1 \"test/e2e/*.test.ts\""
   },
   "dependencies": {
     "@ianb/dapple": "link:../dapple",
+    "esbuild": "0.25.12",
+    "preact": "^11.3.0",
     "tsx": "^4.23.15"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
-    "@typescript/native": "npm:typescript@7.0.2"
+    "@typescript/native": "npm:typescript@7.0.2",
+    "playwright-core": "^1.66.0"
   },
   "bin": {
     "codapple": "./bin/codapple.js"

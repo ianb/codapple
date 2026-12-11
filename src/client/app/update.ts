@@ -1,0 +1,371 @@
+// update: fold one Msg into the Model, returning the effects to run. Pure and
+// synchronous: no DOM, no clock, no randomness (time comes in on messages; ids
+// come from the session and a counter), so a page's log replays to the same
+// state in Node and in a browser.
+import type { Mark, Shape, Vec2 } from "../../shared/journal.js";
+import { KINDS } from "../../shared/kinds.js";
+import type { TranscribeResult, WorkSnapshot } from "../../shared/protocol.js";
+import type { Paint, Stroke } from "../../shared/work.js";
+import { interleave, spreadWords } from "../../shared/voice.js";
+import type { Composer, Effect, Model, Msg, Segment } from "./model.js";
+import { EMPTY_COMPOSER, composerParts } from "./model.js";
+
+/** Paint saves this long after the last stroke, so a burst of strokes is one commit. */
+export const SAVE_AFTER_MS = 1500;
+/** A press that moves less than this (screen px at scale 1) is a point, not a path. */
+const CLICK_SLOP = 5;
+const MIN_STEP = 2;
+
+type Result = [Model, Effect[]];
+
+/** The view that shows the whole sheet centered in the stage, with a margin. */
+export function fitView(m: Model): Model["view"] {
+  if (m.stage === null || m.work === null) return m.view;
+  const { width, height } = m.work.info;
+  const scale = Math.min((m.stage.width - 40) / width, (m.stage.height - 40) / height, 2);
+  return { scale, x: (m.stage.width - width * scale) / 2, y: (m.stage.height - height * scale) / 2 };
+}
+
+function refit(m: Model): Model {
+  return m.fitted ? { ...m, view: fitView(m) } : m;
+}
+
+function fresh(m: Model, prefix: string): [string, Model] {
+  return [`${prefix}-${m.session}-${m.seq}`, { ...m, seq: m.seq + 1 }];
+}
+
+function dist(a: Vec2, b: Vec2): number {
+  return Math.hypot(a[0] - b[0], a[1] - b[1]);
+}
+
+const round = (p: Vec2): Vec2 => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10];
+
+function withWork(m: Model, f: (w: WorkSnapshot) => WorkSnapshot): Model {
+  return m.work === null ? m : { ...m, work: f(m.work) };
+}
+
+function setPaint(m: Model, paint: Paint, t: number): Result {
+  const next: Model = { ...m, paint, undo: [...m.undo.slice(-99), m.paint], redo: [], paintChangedAt: t };
+  return [next, [{ type: "later", ms: SAVE_AFTER_MS, msg: { type: "tick", t: t + SAVE_AFTER_MS } }]];
+}
+
+function savePaint(m: Model): Result {
+  if (m.paintChangedAt === null || m.saving) return [m, []];
+  const [id, m2] = fresh(m, "req");
+  return [
+    { ...m2, saving: true, paintChangedAt: null, pending: { ...m2.pending, [id]: "paint" } },
+    [{ type: "http", id, method: "POST", path: "/api/paint", body: { paint: m.paint } }],
+  ];
+}
+
+function addMark(m: Model, shape: Shape, t: number): Result {
+  const [id, m2] = fresh(m, "k");
+  const c = m2.composer;
+  const mark: Mark = { id, shape, ...(c.recording !== null ? { t: Math.max(0, t - c.recording.startedAt) } : {}) };
+  const segments: Segment[] = c.recording !== null ? c.segments : [...c.segments, { mark: id }, { text: " " }];
+  return [{ ...m2, composer: { ...c, marks: [...c.marks, mark], segments } }, c.recording !== null ? [] : [{ type: "focusComposer" }]];
+}
+
+function shapeOf(kind: Model["tool"] extends infer T ? (T extends { mode: "mark"; shape: infer S } ? S : never) : never, points: Vec2[], slop: number): Shape {
+  const first = points[0]!;
+  const last = points.at(-1)!;
+  const moved = points.some((p) => dist(p, first) > slop);
+  if (kind === "point" || !moved) return { kind: "point", at: round(first) };
+  if (kind === "arrow") return { kind: "arrow", from: round(first), to: round(last) };
+  return { kind, points: points.map(round) };
+}
+
+function labelAt(m: Model, p: Vec2): string | null {
+  const hit = m.paint.labels.find((l) => dist(l.at, p) < 24 / m.view.scale);
+  return hit?.id ?? null;
+}
+
+export function update(m: Model, msg: Msg): Result {
+  switch (msg.type) {
+    case "server": {
+      const e = msg.event;
+      switch (e.type) {
+        case "hello": {
+          if (m.build !== null && e.build !== m.build) return [m, [{ type: "reload" }]];
+          const kind = KINDS[e.work.info.kind] ?? null;
+          // Unsaved paint kept across a reload wins; otherwise take the server's.
+          const keepLocal = m.paintChangedAt !== null;
+          const tool = m.tool.mode === "paint" && kind !== null && !kind.layers.some((l) => l.id === (m.tool as { layer: string }).layer) ? { mode: "paint" as const, layer: kind.layers[0]!.id, erase: false } : m.tool;
+          const next: Model = refit({ ...m, build: e.build, work: e.work, kind, tool, savedPaint: e.work.paint, paint: keepLocal ? m.paint : e.work.paint, connection: "live" });
+          return keepLocal ? savePaint(next) : [next, []];
+        }
+        case "entries":
+          return [withWork(m, (w) => ({ ...w, entries: [...w.entries, ...e.entries] })), []];
+        case "paint": {
+          const local = m.paintChangedAt !== null || m.saving;
+          return [withWork({ ...m, savedPaint: e.paint, paint: local ? m.paint : e.paint }, (w) => ({ ...w, paint: e.paint, history: e.history })), []];
+        }
+        case "history":
+          return [withWork(m, (w) => ({ ...w, history: e.history })), []];
+        case "sketch":
+          return [withWork(m, (w) => ({ ...w, sketch: e.sketch })), []];
+        case "agent":
+          return [withWork(m, (w) => ({ ...w, agent: e.agent })), []];
+        case "reload":
+          return e.build !== m.build ? [m, [{ type: "reload" }]] : [m, []];
+        case "dev-request":
+          return [m, [{ type: "devAnswer", id: e.id, what: e.what }]];
+      }
+      return [m, []];
+    }
+    case "connection":
+      return [{ ...m, connection: msg.state }, []];
+
+    case "pointer": {
+      const p: Vec2 = [msg.x, msg.y];
+      if (msg.phase === "leave") return [{ ...m, hover: null }, []];
+      if (msg.phase === "down") {
+        if (m.past !== null) return [m, []];
+        const pan = m.tool.mode === "pan" || msg.button === 1;
+        if (pan) return [{ ...m, gesture: { kind: "pan", from: p, view: m.view } }, []];
+        switch (m.tool.mode) {
+          case "paint": {
+            const [id, m2] = fresh(m, "s");
+            const size = m.sizes[m.tool.layer] ?? m.kind?.layers.find((l) => l.id === (m.tool as { layer: string }).layer)?.size ?? 20;
+            const stroke: Stroke = { id, size, points: [round(p)], ...(m.tool.erase ? { erase: true } : {}) };
+            return [{ ...m2, gesture: { kind: "paint", stroke, layer: m.tool.layer } }, []];
+          }
+          case "mark":
+            return [{ ...m, gesture: { kind: "mark", shape: m.tool.shape, points: [p], t: msg.t } }, []];
+          case "label": {
+            const hit = labelAt(m, p);
+            const label = hit === null ? null : m.paint.labels.find((l) => l.id === hit)!;
+            return [{ ...m, labelDraft: label === null ? { at: round(p), text: "", id: null } : { at: label.at, text: label.text, id: label.id } }, []];
+          }
+        }
+        return [m, []];
+      }
+      const g = m.gesture;
+      if (msg.phase === "move") {
+        if (g === null) return [{ ...m, hover: p }, []];
+        switch (g.kind) {
+          case "pan":
+            return [{ ...m, hover: p, fitted: false, view: { ...g.view, x: g.view.x + (p[0] - g.from[0]) * g.view.scale, y: g.view.y + (p[1] - g.from[1]) * g.view.scale } }, []];
+          case "paint": {
+            const last = g.stroke.points.at(-1)!;
+            if (dist(last, p) < MIN_STEP) return [{ ...m, hover: p }, []];
+            return [{ ...m, hover: p, gesture: { ...g, stroke: { ...g.stroke, points: [...g.stroke.points, round(p)] } } }, []];
+          }
+          case "mark": {
+            if (g.shape === "arrow") return [{ ...m, hover: p, gesture: { ...g, points: [g.points[0]!, p] } }, []];
+            if (dist(g.points.at(-1)!, p) < MIN_STEP) return [{ ...m, hover: p }, []];
+            return [{ ...m, hover: p, gesture: { ...g, points: [...g.points, p] } }, []];
+          }
+        }
+      }
+      // up
+      if (g === null) return [m, []];
+      const done = { ...m, gesture: null };
+      switch (g.kind) {
+        case "pan":
+          return [done, []];
+        case "paint": {
+          const layers = { ...done.paint.layers, [g.layer]: [...(done.paint.layers[g.layer] ?? []), g.stroke] };
+          return setPaint(done, { ...done.paint, layers }, msg.t);
+        }
+        case "mark":
+          return addMark(done, shapeOf(g.shape, g.shape === "arrow" ? [g.points[0]!, ...g.points.slice(1), p] : [...g.points, p], CLICK_SLOP / m.view.scale), g.t);
+      }
+      return [done, []];
+    }
+
+    case "wheel": {
+      if (msg.zoom) {
+        const scale = Math.min(8, Math.max(0.2, m.view.scale * Math.exp(-msg.dy * 0.01)));
+        // Keep the work point under the cursor fixed: screen = work * scale + offset.
+        const sx = msg.x * m.view.scale + m.view.x;
+        const sy = msg.y * m.view.scale + m.view.y;
+        return [{ ...m, fitted: false, view: { scale, x: sx - msg.x * scale, y: sy - msg.y * scale } }, []];
+      }
+      return [{ ...m, fitted: false, view: { ...m.view, x: m.view.x - msg.dx, y: m.view.y - msg.dy } }, []];
+    }
+
+    case "tick":
+      if (m.paintChangedAt !== null && msg.t - m.paintChangedAt >= SAVE_AFTER_MS) return savePaint(m);
+      return [m, []];
+
+    case "tool":
+      return [{ ...m, tool: msg.tool, labelDraft: null }, []];
+    case "size":
+      return [{ ...m, sizes: { ...m.sizes, [msg.layer]: msg.size } }, []];
+    case "undo": {
+      const prev = m.undo.at(-1);
+      if (prev === undefined) return [m, []];
+      const next: Model = { ...m, paint: prev, undo: m.undo.slice(0, -1), redo: [...m.redo, m.paint], paintChangedAt: m.paintChangedAt ?? 0 };
+      return savePaintSoon(next);
+    }
+    case "redo": {
+      const nextPaint = m.redo.at(-1);
+      if (nextPaint === undefined) return [m, []];
+      return savePaintSoon({ ...m, paint: nextPaint, redo: m.redo.slice(0, -1), undo: [...m.undo, m.paint], paintChangedAt: m.paintChangedAt ?? 0 });
+    }
+    case "show":
+      return [{ ...m, layersShown: { paint: msg.paint ?? m.layersShown.paint, render: msg.render ?? m.layersShown.render } }, []];
+    case "viewReset":
+      return [{ ...m, fitted: true, view: fitView(m) }, []];
+    case "stageSize":
+      return [refit({ ...m, stage: { width: msg.width, height: msg.height } }), []];
+
+    case "composeText": {
+      const segments = m.composer.segments.map((s, i) => (i === msg.index && "text" in s ? { text: msg.text } : s));
+      return [{ ...m, composer: { ...m.composer, segments } }, []];
+    }
+    case "composeRemoveMark": {
+      const segments = m.composer.segments.filter((s) => !("mark" in s) || s.mark !== msg.mark);
+      return [{ ...m, composer: { ...m.composer, segments: mergeText(segments), marks: m.composer.marks.filter((k) => k.id !== msg.mark) } }, []];
+    }
+    case "composeThread":
+      return [{ ...m, composer: { ...m.composer, thread: msg.thread }, focus: msg.thread ?? m.focus }, []];
+    case "send": {
+      const c = m.composer;
+      if (c.recording !== null) return [m, []];
+      const parts = composerParts(c);
+      if (parts.every((p) => "text" in p && p.text.trim() === "")) return [m, []];
+      // Save paint first, so the message's commit holds the paint it talks about.
+      const [m1, saveFx] = m.paintChangedAt !== null ? savePaint(m) : [m, []];
+      const [id, m2] = fresh(m1, "req");
+      const body = { ...(c.thread === null ? {} : { thread: c.thread }), parts, marks: c.marks, ...(c.speech === null ? {} : { speech: c.speech }) };
+      return [
+        { ...m2, composer: { ...EMPTY_COMPOSER, thread: c.thread }, pending: { ...m2.pending, [id]: "message" } },
+        [...saveFx, { type: "http", id, method: "POST", path: "/api/message", body }],
+      ];
+    }
+    case "focus":
+      return [{ ...m, focus: msg.thread, composer: { ...m.composer, thread: msg.thread } }, []];
+    case "accept": {
+      const [id, m2] = fresh(m, "req");
+      return [{ ...m2, pending: { ...m2.pending, [id]: "accept" } }, [{ type: "http", id, method: "POST", path: "/api/action", body: { thread: msg.thread, action: "accept" } }]];
+    }
+
+    case "voiceStart":
+      if (m.composer.recording !== null) return [m, []];
+      return [{ ...m, composer: { ...m.composer, recording: { startedAt: msg.t, live: { final: "", interim: "" }, state: "recording" } } }, [{ type: "voice", action: "start" }]];
+    case "voiceLive": {
+      const r = m.composer.recording;
+      if (r === null || r.state !== "recording") return [m, []];
+      return [{ ...m, composer: { ...m.composer, recording: { ...r, live: { final: msg.final, interim: msg.interim } } } }, []];
+    }
+    case "voiceStop": {
+      const r = m.composer.recording;
+      if (r === null || r.state !== "recording") return [m, []];
+      const [id, m2] = fresh(m, "req");
+      const recording = { ...r, state: "transcribing" as const, durationMs: msg.t - r.startedAt, live: { final: `${r.live.final} ${r.live.interim}`.trim(), interim: "" } };
+      return [{ ...m2, composer: { ...m2.composer, recording }, pending: { ...m2.pending, [id]: "transcribe" } }, [{ type: "upload", id, path: "/api/audio" }]];
+    }
+    case "voiceCancel":
+      return [{ ...m, composer: { ...m.composer, recording: null, marks: m.composer.recording === null ? m.composer.marks : m.composer.marks.filter((k) => k.t === undefined) } }, [{ type: "voice", action: "cancel" }]];
+    case "voiceError":
+      return [{ ...m, composer: { ...m.composer, recording: null }, toast: `voice: ${msg.message}` }, []];
+
+    case "labelText":
+      return m.labelDraft === null ? [m, []] : [{ ...m, labelDraft: { ...m.labelDraft, text: msg.text } }, []];
+    case "labelCancel":
+      return [{ ...m, labelDraft: null }, []];
+    case "labelCommit": {
+      const d = m.labelDraft;
+      if (d === null) return [m, []];
+      if (d.text.trim() === "") return [{ ...m, labelDraft: null }, []];
+      const [id, m2] = d.id === null ? fresh(m, "l") : [d.id, m];
+      const others = m2.paint.labels.filter((l) => l.id !== id);
+      return setPaint({ ...m2, labelDraft: null }, { ...m2.paint, labels: [...others, { id, text: d.text.trim(), at: d.at }] }, m2.paintChangedAt ?? 0);
+    }
+    case "labelEdit": {
+      const l = m.paint.labels.find((x) => x.id === msg.id);
+      return l === undefined ? [m, []] : [{ ...m, labelDraft: { at: l.at, text: l.text, id: l.id } }, []];
+    }
+    case "labelDelete":
+      return setPaint({ ...m, labelDraft: null }, { ...m.paint, labels: m.paint.labels.filter((l) => l.id !== msg.id) }, m.paintChangedAt ?? 0);
+
+    case "historyAt": {
+      if (msg.sha === null) return [{ ...m, past: null }, []];
+      const [id, m2] = fresh(m, "req");
+      return [{ ...m2, pending: { ...m2.pending, [id]: "at" }, past: { sha: msg.sha, paint: null, entries: [] } }, [{ type: "http", id, method: "GET", path: `/api/at/${msg.sha}` }]];
+    }
+
+    case "key": {
+      if (msg.key === "Escape") {
+        if (m.labelDraft !== null) return [{ ...m, labelDraft: null }, []];
+        if (m.gesture !== null) return [{ ...m, gesture: null }, []];
+        if (m.past !== null) return [{ ...m, past: null }, []];
+        return [m, []];
+      }
+      if (msg.meta && msg.key.toLowerCase() === "z") return update(m, { type: msg.shift ? "redo" : "undo" });
+      return [m, []];
+    }
+
+    case "reply": {
+      const kind = m.pending[msg.id];
+      const pending = { ...m.pending };
+      delete pending[msg.id];
+      const base = { ...m, pending };
+      if (!msg.ok) {
+        const text = typeof msg.data === "object" && msg.data !== null && "error" in msg.data ? String((msg.data as { error: unknown }).error) : "request failed";
+        const failed = kind === "paint" ? { ...base, saving: false, paintChangedAt: base.paintChangedAt ?? 0 } : kind === "transcribe" ? withLiveText(base) : base;
+        return [{ ...failed, toast: `${kind ?? "request"}: ${text}` }, []];
+      }
+      switch (kind) {
+        case "paint":
+          return [{ ...base, saving: false }, base.paintChangedAt !== null ? [{ type: "later", ms: SAVE_AFTER_MS, msg: { type: "tick", t: base.paintChangedAt + SAVE_AFTER_MS } }] : []];
+        case "message": {
+          const thread = (msg.data as { thread: string }).thread;
+          return [{ ...base, focus: thread, composer: { ...base.composer, thread } }, []];
+        }
+        case "transcribe":
+          return [transcribed(base, msg.data as TranscribeResult), [{ type: "focusComposer" }]];
+        case "at": {
+          const d = msg.data as { paint: Paint | null; entries: WorkSnapshot["entries"] };
+          return base.past === null ? [base, []] : [{ ...base, past: { ...base.past, paint: d.paint, entries: d.entries } }, []];
+        }
+        default:
+          return [base, []];
+      }
+    }
+    case "toast":
+      return [{ ...m, toast: msg.text }, msg.text === null ? [] : [{ type: "later", ms: 5000, msg: { type: "toast", text: null } }]];
+  }
+}
+
+function savePaintSoon(m: Model): Result {
+  return [m, [{ type: "later", ms: SAVE_AFTER_MS, msg: { type: "tick", t: (m.paintChangedAt ?? 0) + SAVE_AFTER_MS } }]];
+}
+
+function mergeText(segments: Segment[]): Segment[] {
+  const out: Segment[] = [];
+  for (const s of segments) {
+    const prev = out.at(-1);
+    if ("text" in s && prev !== undefined && "text" in prev) out[out.length - 1] = { text: `${prev.text}${s.text}` };
+    else out.push(s);
+  }
+  return out.length === 0 || !("text" in out.at(-1)!) ? [...out, { text: "" }] : out;
+}
+
+/** The composer after a recording: the words and the marks made while talking, interleaved by time. */
+function voiceComposer(c: Composer, words: ReturnType<typeof spreadWords>, speech: Composer["speech"]): Composer {
+  const voiceMarks = c.marks.filter((k) => k.t !== undefined);
+  const spoken = interleave(words, voiceMarks).map((p): Segment => ("text" in p ? { text: p.text } : { mark: (p as { mark: string }).mark }));
+  // Text typed before the recording stays in front of what was said.
+  const before = c.segments.filter((s) => !("text" in s) || s.text.trim() !== "");
+  const lead: Segment[] = before.length > 0 ? [...before, { text: " " }] : [];
+  // Marks from the recording lose their time once placed, so a later recording times only its own.
+  const marks = c.marks.map((k) => (k.t === undefined ? k : { id: k.id, shape: k.shape }));
+  return { ...c, recording: null, segments: mergeText([...lead, ...spoken, { text: " " }]), marks, speech };
+}
+
+function transcribed(m: Model, r: TranscribeResult): Model {
+  const rec = m.composer.recording;
+  if (rec === null) return m;
+  if (r.words.length === 0) return withLiveText(m, r.audio);
+  return { ...m, composer: voiceComposer(m.composer, r.words, { live: rec.live.final, stt: r.stt, audio: r.audio }) };
+}
+
+function withLiveText(m: Model, audio?: string): Model {
+  const rec = m.composer.recording;
+  if (rec === null) return m;
+  const duration = rec.durationMs ?? 0;
+  return { ...m, composer: voiceComposer(m.composer, spreadWords(rec.live.final, duration), { live: rec.live.final, stt: "live", ...(audio === undefined ? {} : { audio }) }) };
+}

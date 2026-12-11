@@ -1,0 +1,176 @@
+// The page's model and messages (TEA, as in dapple): everything the page
+// shows is a function of the Model, and the Model changes only by `update`
+// folding a Msg. So a page's state can be dumped, replayed from its message
+// log, and rendered exactly (`codapple dev state`, `dev replay`).
+import type { Entry, Mark, Part, Shape, Vec2 } from "../../shared/journal.js";
+import type { Kind } from "../../shared/kinds.js";
+import type { ServerEvent, TranscribeResult, WorkSnapshot } from "../../shared/protocol.js";
+import type { Paint, Stroke } from "../../shared/work.js";
+
+export type MarkShape = Shape["kind"];
+
+export type Tool =
+  | { mode: "paint"; layer: string; erase: boolean }
+  | { mode: "mark"; shape: MarkShape }
+  | { mode: "label" }
+  | { mode: "pan" };
+
+export type View = { x: number; y: number; scale: number };
+
+/** A composer segment: words being typed, or a mark placed while composing. */
+export type Segment = { text: string } | { mark: string };
+
+export type Recording = {
+  /** ms on the page clock when recording started; marks are timed from here. */
+  startedAt: number;
+  live: { final: string; interim: string };
+  state: "recording" | "transcribing";
+  /** How long it ran, set when it stops; the live-text fallback spreads its words over this. */
+  durationMs?: number;
+};
+
+export type Composer = {
+  /** The thread being replied to; null starts a new one. */
+  thread: string | null;
+  segments: Segment[];
+  marks: Mark[];
+  recording: Recording | null;
+  /** The live transcript the high-quality one replaced, kept with the message. */
+  speech: { live: string; stt: string; audio?: string } | null;
+};
+
+/** A drag in progress on the canvas. */
+export type Gesture =
+  | { kind: "paint"; stroke: Stroke; layer: string }
+  | { kind: "mark"; shape: MarkShape; points: Vec2[]; t: number }
+  | { kind: "pan"; from: Vec2; view: View };
+
+export type Model = {
+  /** This page session's id; with `seq`, every id the page makes is deterministic. */
+  session: string;
+  seq: number;
+  connection: "connecting" | "live" | "lost";
+  build: string | null;
+  work: WorkSnapshot | null;
+  kind: Kind | null;
+  /** The paint as the person has it now; saved after a pause (`savedPaint` is the server's). */
+  paint: Paint;
+  savedPaint: Paint;
+  undo: Paint[];
+  redo: Paint[];
+  /** Page-clock ms of the last paint change, for the save debounce. */
+  paintChangedAt: number | null;
+  saving: boolean;
+  tool: Tool;
+  /** Brush diameter per layer. */
+  sizes: Record<string, number>;
+  gesture: Gesture | null;
+  /** Where the pointer is, in work units, for the brush outline. */
+  hover: Vec2 | null;
+  view: View;
+  /** The stage's size in screen px, reported by the view; the view is fitted to it until the person pans or zooms. */
+  stage: { width: number; height: number } | null;
+  fitted: boolean;
+  layersShown: { paint: number; render: boolean };
+  composer: Composer;
+  /** The thread whose marks are shown on the canvas and whose messages the panel shows. */
+  focus: string | null;
+  /** A commit being looked at instead of now. */
+  past: { sha: string; paint: Paint | null; entries: Entry[] } | null;
+  /** A label being written at a point. */
+  labelDraft: { at: Vec2; text: string; id: string | null } | null;
+  toast: string | null;
+  /** Requests in flight, by id, and what to do with the answer. */
+  pending: Record<string, PendingKind>;
+};
+
+export type PendingKind = "paint" | "message" | "transcribe" | "accept" | "at";
+
+export type Msg =
+  | { type: "server"; event: ServerEvent }
+  | { type: "connection"; state: "live" | "lost" }
+  | { type: "pointer"; phase: "down" | "move" | "up" | "leave"; x: number; y: number; t: number; button?: number; shift?: boolean }
+  | { type: "wheel"; x: number; y: number; dy: number; zoom: boolean; dx: number }
+  | { type: "tick"; t: number }
+  | { type: "tool"; tool: Tool }
+  | { type: "size"; layer: string; size: number }
+  | { type: "undo" }
+  | { type: "redo" }
+  | { type: "show"; paint?: number; render?: boolean }
+  | { type: "viewReset" }
+  | { type: "stageSize"; width: number; height: number }
+  | { type: "composeText"; index: number; text: string }
+  | { type: "composeRemoveMark"; mark: string }
+  | { type: "composeThread"; thread: string | null }
+  | { type: "send" }
+  | { type: "focus"; thread: string | null }
+  | { type: "accept"; thread: string }
+  | { type: "voiceStart"; t: number }
+  | { type: "voiceLive"; final: string; interim: string }
+  | { type: "voiceStop"; t: number }
+  | { type: "voiceCancel" }
+  | { type: "voiceError"; message: string }
+  | { type: "labelText"; text: string }
+  | { type: "labelCommit" }
+  | { type: "labelCancel" }
+  | { type: "labelEdit"; id: string }
+  | { type: "labelDelete"; id: string }
+  | { type: "historyAt"; sha: string | null }
+  | { type: "key"; key: string; meta: boolean; shift: boolean }
+  | { type: "reply"; id: string; ok: boolean; data: unknown }
+  | { type: "toast"; text: string | null };
+
+/** Effects: what the page should do outside the model. Data, so tests read them and the log records them. */
+export type Effect =
+  | { type: "http"; id: string; method: "GET" | "POST"; path: string; body?: unknown }
+  | { type: "upload"; id: string; path: string }
+  | { type: "voice"; action: "start" | "stop" | "cancel" }
+  | { type: "reload" }
+  | { type: "devAnswer"; id: string; what: "state" | "log" }
+  | { type: "focusComposer" }
+  | { type: "later"; ms: number; msg: Msg };
+
+export type Flags = { session: string };
+
+export const EMPTY_COMPOSER: Composer = { thread: null, segments: [{ text: "" }], marks: [], recording: null, speech: null };
+
+export function initModel(flags: Flags): Model {
+  return {
+    session: flags.session,
+    seq: 0,
+    connection: "connecting",
+    build: null,
+    work: null,
+    kind: null,
+    paint: { layers: {}, labels: [] },
+    savedPaint: { layers: {}, labels: [] },
+    undo: [],
+    redo: [],
+    paintChangedAt: null,
+    saving: false,
+    tool: { mode: "paint", layer: "land", erase: false },
+    sizes: {},
+    gesture: null,
+    hover: null,
+    view: { x: 0, y: 0, scale: 1 },
+    stage: null,
+    fitted: true,
+    layersShown: { paint: 0.55, render: true },
+    composer: EMPTY_COMPOSER,
+    focus: null,
+    past: null,
+    labelDraft: null,
+    toast: null,
+    pending: {},
+  };
+}
+
+/** The parts of what the composer holds, for sending. */
+export function composerParts(c: Composer): Part[] {
+  return c.segments.filter((s) => !("text" in s) || s.text !== "").map((s) => ("text" in s ? { text: s.text } : { mark: s.mark }));
+}
+
+/** The parts of the model a page keeps across a reload (the work itself comes again from the server). */
+export function persisted(m: Model): Partial<Model> {
+  return { seq: m.seq, tool: m.tool, sizes: m.sizes, view: m.view, fitted: m.fitted, layersShown: m.layersShown, composer: { ...m.composer, recording: null }, focus: m.focus, paint: m.paint, paintChangedAt: m.paintChangedAt };
+}

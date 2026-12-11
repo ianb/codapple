@@ -1,0 +1,327 @@
+// codapple <command> …: both sides' commands on a work. The agent's commands
+// are how an agent acts (claim, ask, done, say, show, progress, render); the
+// person's (tell, reply, accept) are what the page does, here so a work can be
+// driven from a script or a test. `serve` runs the page; `dev …` are the
+// development tools (dev.ts).
+import { spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, readdirSync, watch } from "node:fs";
+import { createRequire } from "node:module";
+import { basename, dirname, join, relative, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import type { Action, MessageEntry, Thread, Who } from "../shared/journal.js";
+import { JournalError, openThreads, replyAction, transition } from "../shared/journal.js";
+import { MarkupError, formatMessage, parseMarkup } from "../shared/markup.js";
+import { KINDS, kindOf } from "../shared/kinds.js";
+import {
+  JOURNAL_FILE,
+  SKETCH_FILE,
+  WorkError,
+  appendEntry,
+  commitAll,
+  findWork,
+  headCommit,
+  history,
+  initWork,
+  localDir,
+  newId,
+  readInfo,
+  readJournal,
+  readPaint,
+  readThreads,
+} from "../node/work.js";
+
+export const USAGE = `usage: codapple <command> [args] [options]
+
+Messages are text with marks inline: "a castle {point 300,200} with a road {path 300,200 420,260}".
+Marks: {point x,y} {path x,y x,y …} {area x,y x,y x,y …} {arrow x,y x,y}; a picture: {image assets/x.png}.
+
+the agent's:
+  wait [--timeout s]            block until a thread is open; print each open one as a JSON line, then exit
+  read [--json]                 the work: intention, guidance, paint, threads not resolved, recent history
+  thread <id> [--full]          one thread in full
+  claim <thread>                open -> working
+  say <text> [--thread t]       a message (in a thread, or a new one of the agent's own)
+  show <png> [--thread t] [--caption c]   a picture in a thread (copied into assets/)
+  ask <thread> <text>           -> question: ask the person something
+  done <thread> <text>          commit the work, then -> done, naming that commit
+  decline <thread> <text>       -> declined, saying why
+  progress <text> [--thread t]  what you are doing now (shown live)
+  render [--out dir]            render the sketch with dapple; prints the frame's path
+
+the person's (the page does these):
+  init <dir> [--kind map|picture] [--title t] [--intention text] [--size WxH]
+  tell <text>                   a new thread
+  reply <thread> <text>         answers a question, or reopens a done one
+  accept <thread>               done -> resolved
+
+  log                           every thread, in short
+  serve [work] [--port n] [--agent external|mock|claude]   run the page (src/server)
+  dev <tool> …                  development tools: codapple dev help`;
+
+export class UsageError extends Error {
+  override name = "UsageError";
+}
+
+function need(args: string[], n: number, what: string): string[] {
+  if (args.length < n) throw new UsageError(`expected ${what}`);
+  return args;
+}
+
+function findThread(dir: string, id: string): Thread {
+  const t = readThreads(dir).get(id);
+  if (t === undefined) throw new UsageError(`no thread ${id}`);
+  return t;
+}
+
+function message(dir: string, by: Who, thread: string, text: string): MessageEntry {
+  const { parts, marks } = parseMarkup(text, () => newId("k"));
+  return appendEntry(dir, { type: "message", id: newId("m"), thread, by, parts, marks }) as MessageEntry;
+}
+
+function act(dir: string, thread: string, action: Action, by: Who, note: string, commit?: string | null): void {
+  const to = transition(findThread(dir, thread), action, by);
+  appendEntry(dir, { type: "state", thread, by, action, to, ...(note === "" ? {} : { note }) }, commit === undefined ? {} : { commit });
+  console.log(`${thread}: ${to}`);
+}
+
+function threadLine(t: Thread): string {
+  const last = t.messages.at(-1);
+  return JSON.stringify({ thread: t.id, state: t.state, title: t.title, ...(last ? { last: { by: last.by, text: formatMessage(last) } } : {}) });
+}
+
+function printThread(t: Thread, full: boolean): void {
+  console.log(`\n${t.id} [${t.state}] ${t.title}`);
+  const events = [
+    ...t.messages.map((m) => ({ at: m.at, line: `  ${m.by}: ${formatMessage(m, { full })}${m.speech ? ` (spoken; ${m.speech.stt})` : ""}` })),
+    ...t.states.map((s) => ({ at: s.at, line: `  - ${s.by} ${s.action} -> ${s.to}${s.note ? `: ${s.note}` : ""}${s.commit ? ` @${s.commit.slice(0, 7)}` : ""}` })),
+  ].sort((a, b) => a.at.localeCompare(b.at));
+  for (const e of events) console.log(e.line);
+}
+
+async function wait(dir: string, timeoutS: number | undefined): Promise<void> {
+  const ready = (): boolean => {
+    const open = openThreads(readJournal(dir));
+    for (const t of open) console.log(threadLine(t));
+    return open.length > 0;
+  };
+  if (ready()) return;
+  await new Promise<void>((done) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (): void => {
+      watcher.close();
+      clearInterval(poll);
+      if (timer !== undefined) clearTimeout(timer);
+      done();
+    };
+    const check = (): void => {
+      if (ready()) finish();
+    };
+    // fs.watch can miss events; the slow poll is the backstop.
+    const watcher = watch(join(dir, JOURNAL_FILE), check);
+    const poll = setInterval(check, 2000);
+    if (timeoutS !== undefined) {
+      timer = setTimeout(() => {
+        console.log("timeout: nothing open");
+        finish();
+      }, timeoutS * 1000);
+    }
+  });
+}
+
+function summarizePaint(dir: string): string[] {
+  const paint = readPaint(dir);
+  const lines: string[] = [];
+  for (const [layer, strokes] of Object.entries(paint.layers)) {
+    if (strokes.length === 0) continue;
+    const pts = strokes.flatMap((s) => s.points);
+    const xs = pts.map((p) => p[0]);
+    const ys = pts.map((p) => p[1]);
+    const erases = strokes.filter((s) => s.erase === true).length;
+    lines.push(
+      `  ${layer}: ${strokes.length} strokes${erases > 0 ? ` (${erases} erasing)` : ""}, within ${Math.round(Math.min(...xs))},${Math.round(Math.min(...ys))}..${Math.round(Math.max(...xs))},${Math.round(Math.max(...ys))}`,
+    );
+  }
+  for (const l of paint.labels) lines.push(`  label "${l.text}" at ${l.at.map(Math.round).join(",")}${l.area ? ` naming an area of ${l.area.length} points` : ""}`);
+  return lines.length === 0 ? ["  (nothing painted yet)"] : lines;
+}
+
+function read(dir: string, json: boolean): void {
+  const info = readInfo(dir);
+  const all = [...readThreads(dir).values()];
+  if (json) {
+    console.log(JSON.stringify({ dir, info, paint: readPaint(dir), threads: all.filter((t) => t.state !== "resolved"), history: history(dir, 20) }, null, 2));
+    return;
+  }
+  const kind = kindOf(info.kind);
+  console.log(`work: ${dir}`);
+  console.log(`"${info.title}", a ${kind.title.toLowerCase()}, ${info.width}x${info.height} (work units; x right, y down)`);
+  console.log(`intention: ${info.intention || "(none given)"}`);
+  console.log(`\nguidance: ${kind.guidance}`);
+  console.log(`\npaint (${kind.base.label} under everything; layers ${kind.layers.map((l) => l.id).join(", ")}):`);
+  for (const l of summarizePaint(dir)) console.log(l);
+  console.log(`\nfiles: ${SKETCH_FILE} is yours to write (a dapple TEA sketch); it imports ./paint-tea.js (generated from the paint; never edit).`);
+  console.log(`render it: codapple render, then look at the PNG it prints.`);
+  const live = all.filter((t) => t.state !== "resolved");
+  console.log(`\nthreads not resolved: ${live.length}`);
+  for (const t of live) printThread(t, false);
+  console.log("\nrecent history:");
+  for (const c of history(dir, 8)) console.log(`  ${c.sha.slice(0, 7)} ${c.subject}`);
+}
+
+const require = createRequire(import.meta.url);
+
+/** The dapple launcher codapple depends on. */
+export function dappleBin(): string {
+  return join(dirname(require.resolve("@ianb/dapple/package.json")), "bin", "dapple.js");
+}
+
+/** Render the work's sketch with dapple; returns the last frame's path. */
+export function render(dir: string, out?: string): { frame: string; transcript: string; ok: boolean; output: string } {
+  const outDir = resolve(out ?? join(localDir(dir, "render"), "latest"));
+  const run = spawnSync(process.execPath, [dappleBin(), "run", join(dir, SKETCH_FILE), "--out", outDir, "--frames", "1"], { encoding: "utf8" });
+  const output = `${run.stdout}${run.stderr}`.trim();
+  const frames = existsSync(outDir) ? readdirSync(outDir).filter((f) => f.endsWith(".png")).sort() : [];
+  return { frame: frames.length > 0 ? join(outDir, frames.at(-1)!) : "", transcript: join(outDir, "transcript.md"), ok: run.status === 0, output };
+}
+
+export async function main(argv: string[]): Promise<void> {
+  const [command, ...rest] = argv;
+  if (command === "dev") {
+    const { dev } = await import("./dev.js");
+    return dev(rest);
+  }
+  if (command === "serve") {
+    const { serveCommand } = await import("../server/main.js");
+    return serveCommand(rest);
+  }
+  const { values: v, positionals: args } = parseArgs({
+    args: rest,
+    allowPositionals: true,
+    options: {
+      thread: { type: "string" },
+      caption: { type: "string" },
+      timeout: { type: "string" },
+      kind: { type: "string" },
+      title: { type: "string" },
+      intention: { type: "string" },
+      size: { type: "string" },
+      out: { type: "string" },
+      json: { type: "boolean" },
+      full: { type: "boolean" },
+      help: { type: "boolean", short: "h" },
+    },
+  });
+  if (command === undefined || command === "help" || v.help === true) {
+    console.log(USAGE);
+    return;
+  }
+  if (command === "init") {
+    const [target] = need(args, 1, "a folder for the work");
+    const kind = kindOf(v.kind ?? "map");
+    const [w, h] = v.size === undefined ? kind.size : v.size.split("x").map(Number);
+    if (w === undefined || h === undefined || !(w > 0) || !(h > 0)) throw new UsageError(`--size takes WxH, got "${v.size}"`);
+    const root = initWork(target!, { kind: kind.id, title: v.title ?? basename(resolve(target!)), intention: v.intention ?? "", width: w, height: h });
+    console.log(`work made: ${root}`);
+    return;
+  }
+  const dir = findWork(process.cwd());
+  if (v.thread !== undefined) findThread(dir, v.thread);
+  switch (command) {
+    case "wait":
+      return wait(dir, v.timeout === undefined ? undefined : Number(v.timeout));
+    case "read":
+      return read(dir, v.json === true);
+    case "log":
+      for (const t of readThreads(dir).values()) printThread(t, false);
+      return;
+    case "thread":
+      return printThread(findThread(dir, need(args, 1, "a thread id")[0]!), v.full === true);
+    case "claim":
+      return act(dir, need(args, 1, "a thread id")[0]!, "claim", "agent", "");
+    case "ask": {
+      const [thread, ...text] = need(args, 2, "a thread id and a question");
+      message(dir, "agent", thread!, text.join(" "));
+      return act(dir, thread!, "ask", "agent", "");
+    }
+    case "decline": {
+      const [thread, ...text] = need(args, 2, "a thread id and a reason");
+      return act(dir, thread!, "decline", "agent", text.join(" "));
+    }
+    case "done": {
+      const [thread, ...text] = need(args, 2, "a thread id and what you did");
+      const t = findThread(dir, thread!);
+      transition(t, "done", "agent");
+      const note = text.join(" ");
+      const commit = commitAll(dir, `${note}\n\nThread ${t.id}: ${t.title}`);
+      return act(dir, thread!, "done", "agent", note, commit);
+    }
+    case "say": {
+      const text = need(args, 1, "text").join(" ");
+      const m = message(dir, "agent", v.thread ?? newId("t"), text);
+      console.log(m.thread);
+      return;
+    }
+    case "show": {
+      const [src] = need(args, 1, "a png");
+      if (!existsSync(src!)) throw new UsageError(`no file ${src}`);
+      const name = `${new Date().toISOString().replace(/[:.]/g, "-")}-${basename(src!)}`;
+      copyFileSync(src!, join(dir, "assets", name));
+      const image = relative(dir, join(dir, "assets", name));
+      appendEntry(dir, {
+        type: "message",
+        id: newId("m"),
+        thread: v.thread ?? newId("t"),
+        by: "agent",
+        parts: [{ image, ...(v.caption === undefined ? {} : { caption: v.caption }) }],
+        marks: [],
+      });
+      console.log(image);
+      return;
+    }
+    case "progress":
+      appendEntry(dir, { type: "progress", by: "agent", text: need(args, 1, "text").join(" "), ...(v.thread === undefined ? {} : { thread: v.thread }) });
+      return;
+    case "render": {
+      const r = render(dir, v.out);
+      if (!r.ok) {
+        console.error(r.output);
+        process.exitCode = 1;
+      }
+      console.log(r.frame === "" ? "no frame rendered" : r.frame);
+      console.log(`transcript: ${r.transcript}`);
+      return;
+    }
+    case "tell": {
+      const m = message(dir, "person", newId("t"), need(args, 1, "text").join(" "));
+      console.log(m.thread);
+      return;
+    }
+    case "reply": {
+      const [thread, ...text] = need(args, 2, "a thread id and text");
+      const t = findThread(dir, thread!);
+      message(dir, "person", thread!, text.join(" "));
+      const action = replyAction(t.state);
+      if (action !== null) act(dir, thread!, action, "person", "");
+      return;
+    }
+    case "accept":
+      return act(dir, need(args, 1, "a thread id")[0]!, "accept", "person", "");
+    case "kinds":
+      for (const k of Object.values(KINDS)) console.log(`${k.id}: ${k.title} (${k.layers.map((l) => l.id).join(", ")})`);
+      return;
+    case "head":
+      console.log(headCommit(dir) ?? "(no commits)");
+      return;
+    default:
+      throw new UsageError(`unknown command "${command}"\n\n${USAGE}`);
+  }
+}
+
+export function reportError(e: unknown): void {
+  if (e instanceof UsageError || e instanceof JournalError || e instanceof WorkError || e instanceof MarkupError) {
+    console.error(`codapple: ${e.message}`);
+    process.exitCode = 1;
+  } else {
+    throw e;
+  }
+}

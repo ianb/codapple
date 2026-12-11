@@ -1,0 +1,507 @@
+// view: the page as a function of the Model. Event handlers only turn DOM
+// events into Msgs (converting screen points to work units); nothing here
+// keeps state, except the sketch host, which mounts dapple's figure.
+import type { JSX } from "preact";
+import { useEffect, useRef } from "preact/hooks";
+import type { Entry, Mark, MessageEntry, Part, Shape, Thread, Vec2 } from "../../shared/journal.js";
+import { threads as foldThreads } from "../../shared/journal.js";
+import type { LayerDef } from "../../shared/kinds.js";
+import type { Paint, Stroke } from "../../shared/work.js";
+import type { Dispatch } from "../tea.js";
+import type { Model, Msg, Segment, Tool } from "./model.js";
+import { SketchHost } from "./sketch-host.js";
+
+type D = Dispatch<Msg>;
+
+const MARK_COLOR = "#d6336c";
+const AGENT_MARK_COLOR = "#1c7ed6";
+
+/** Each mark's number within its message (1, 2, …), as the chips and the canvas show it. */
+function markNumbers(parts: readonly Part[]): Map<string, number> {
+  const n = new Map<string, number>();
+  for (const p of parts) if ("mark" in p && !n.has(p.mark)) n.set(p.mark, n.size + 1);
+  return n;
+}
+
+function pts(points: readonly Vec2[]): string {
+  return points.map((p) => `${p[0]},${p[1]}`).join(" ");
+}
+
+function now(): number {
+  return performance.now();
+}
+
+// --- the stage ----------------------------------------------------------------
+
+function strokeEl(s: Stroke, color: string): JSX.Element {
+  const first = s.points[0]!;
+  if (s.points.length === 1) return <circle key={s.id} cx={first[0]} cy={first[1]} r={s.size / 2} fill={color} />;
+  return <polyline key={s.id} points={pts(s.points)} fill="none" stroke={color} stroke-width={s.size} stroke-linecap="round" stroke-linejoin="round" />;
+}
+
+/** One layer's paint: its strokes in order, erasing ones cutting what came before, through a mask. */
+function LayerPaint({ layer, strokes, width, height }: { layer: LayerDef; strokes: readonly Stroke[]; width: number; height: number }): JSX.Element | null {
+  if (strokes.length === 0) return null;
+  const id = `mask-${layer.id}`;
+  return (
+    <g data-layer={layer.id}>
+      <mask id={id} maskUnits="userSpaceOnUse" x={0} y={0} width={width} height={height}>
+        {strokes.map((s) => strokeEl(s, s.erase === true ? "black" : "white"))}
+      </mask>
+      <rect x={0} y={0} width={width} height={height} fill={layer.color} mask={`url(#${id})`} />
+    </g>
+  );
+}
+
+function shapeEl(shape: Shape, color: string, label: string, key: string, scale: number): JSX.Element {
+  const r = 9 / scale;
+  const w = 3 / scale;
+  const badge = (at: Vec2): JSX.Element => (
+    <g transform={`translate(${at[0]},${at[1]})`}>
+      <circle r={r} fill={color} stroke="white" stroke-width={w / 2} />
+      <text text-anchor="middle" dominant-baseline="central" font-size={11 / scale} fill="white" font-weight="700">
+        {label}
+      </text>
+    </g>
+  );
+  switch (shape.kind) {
+    case "point":
+      return <g key={key} data-mark={key}>{badge(shape.at)}</g>;
+    case "path":
+      return (
+        <g key={key} data-mark={key}>
+          <polyline points={pts(shape.points)} fill="none" stroke={color} stroke-width={w} stroke-linecap="round" stroke-linejoin="round" />
+          {badge(shape.points[0]!)}
+        </g>
+      );
+    case "area":
+      return (
+        <g key={key} data-mark={key}>
+          <polygon points={pts(shape.points)} fill={color} fill-opacity={0.15} stroke={color} stroke-width={w} stroke-dasharray={`${6 / scale} ${4 / scale}`} />
+          {badge(shape.points[0]!)}
+        </g>
+      );
+    case "arrow": {
+      const [x1, y1] = shape.from;
+      const [x2, y2] = shape.to;
+      const a = Math.atan2(y2 - y1, x2 - x1);
+      const h = 14 / scale;
+      const head = [
+        [x2, y2],
+        [x2 - h * Math.cos(a - 0.4), y2 - h * Math.sin(a - 0.4)],
+        [x2 - h * Math.cos(a + 0.4), y2 - h * Math.sin(a + 0.4)],
+      ] as Vec2[];
+      return (
+        <g key={key} data-mark={key}>
+          <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={color} stroke-width={w} />
+          <polygon points={pts(head)} fill={color} />
+          {badge(shape.from)}
+        </g>
+      );
+    }
+  }
+}
+
+function Stage({ m, d, paint, shownMarks }: { m: Model; d: D; paint: Paint; shownMarks: { mark: Mark; n: number; color: string }[] }): JSX.Element {
+  const info = m.work!.info;
+  const kind = m.kind!;
+  const ref = useRef<HTMLDivElement>(null);
+  const toWork = (e: { clientX: number; clientY: number }): Vec2 => {
+    const r = ref.current!.getBoundingClientRect();
+    return [(e.clientX - r.left - m.view.x) / m.view.scale, (e.clientY - r.top - m.view.y) / m.view.scale];
+  };
+  const pointer = (phase: "down" | "move" | "up") => (e: PointerEvent) => {
+    if (phase === "down") (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    const [x, y] = toWork(e);
+    d({ type: "pointer", phase, x, y, t: now(), button: e.button, shift: e.shiftKey });
+  };
+  useEffect(() => {
+    const el = ref.current;
+    if (el === null) return;
+    const wheel = (e: WheelEvent): void => {
+      e.preventDefault();
+      const [x, y] = toWork(e);
+      d({ type: "wheel", x, y, dx: e.deltaX, dy: e.deltaY, zoom: e.ctrlKey || e.metaKey });
+    };
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
+  });
+  useEffect(() => {
+    const el = ref.current;
+    if (el === null) return;
+    const observer = new ResizeObserver(() => d({ type: "stageSize", width: el.clientWidth, height: el.clientHeight }));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const g = m.gesture;
+  const tool = m.tool;
+  const brush = tool.mode === "paint" ? (m.sizes[tool.layer] ?? kind.layers.find((l) => l.id === tool.layer)?.size ?? 20) : 0;
+  const scale = m.view.scale;
+  const cursor = tool.mode === "pan" || g?.kind === "pan" ? "grab" : tool.mode === "label" ? "text" : "crosshair";
+  return (
+    <div class="stage" ref={ref} style={{ cursor }} onPointerDown={pointer("down")} onPointerMove={pointer("move")} onPointerUp={pointer("up")} onPointerLeave={() => d({ type: "pointer", phase: "leave", x: 0, y: 0, t: now() })}>
+      <div class="sheet" style={{ width: `${info.width}px`, height: `${info.height}px`, transform: `translate(${m.view.x}px, ${m.view.y}px) scale(${scale})` }}>
+        <div class="base" style={{ background: kind.base.color }} />
+        {m.layersShown.render && m.work!.sketch.error === undefined && <SketchHost version={m.work!.sketch.version} width={info.width} height={info.height} />}
+        <svg class="overlay" width={info.width} height={info.height} viewBox={`0 0 ${info.width} ${info.height}`}>
+          <g class="paint" opacity={m.layersShown.paint}>
+            {kind.layers.map((layer) => {
+              const strokes = [...(paint.layers[layer.id] ?? []), ...(g?.kind === "paint" && g.layer === layer.id ? [g.stroke] : [])];
+              return <LayerPaint key={layer.id} layer={layer} strokes={strokes} width={info.width} height={info.height} />;
+            })}
+          </g>
+          <g class="labels">
+            {paint.labels.map((l) => (
+              <text key={l.id} data-label={l.id} x={l.at[0]} y={l.at[1]} text-anchor="middle" dominant-baseline="central" class="label">
+                {l.text}
+              </text>
+            ))}
+          </g>
+          <g class="marks">{shownMarks.map(({ mark, n, color }) => shapeEl(mark.shape, color, String(n), mark.id, scale))}</g>
+          {g?.kind === "mark" && g.points.length > 0 && <g class="gesture">{gestureEl(g.shape, g.points, scale)}</g>}
+          {m.hover !== null && tool.mode === "paint" && g?.kind !== "pan" && (
+            <circle class="brush" cx={m.hover[0]} cy={m.hover[1]} r={brush / 2} fill="none" stroke={tool.erase ? "#c92a2a" : "#212529"} stroke-width={1 / scale} stroke-dasharray={tool.erase ? `${4 / scale} ${3 / scale}` : undefined} />
+          )}
+        </svg>
+        {m.labelDraft !== null && (
+          <input
+            class="label-input"
+            style={{ left: `${m.labelDraft.at[0]}px`, top: `${m.labelDraft.at[1]}px` }}
+            value={m.labelDraft.text}
+            placeholder="name…"
+            ref={(el) => el?.focus()}
+            onPointerDown={(e) => e.stopPropagation()}
+            onInput={(e) => d({ type: "labelText", text: e.currentTarget.value })}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") d({ type: "labelCommit" });
+              if (e.key === "Escape") d({ type: "labelCancel" });
+            }}
+            onBlur={() => d({ type: "labelCommit" })}
+          />
+        )}
+      </div>
+      {m.work!.sketch.error !== undefined && <div class="sketch-error">sketch error: {m.work!.sketch.error}</div>}
+    </div>
+  );
+}
+
+function gestureEl(shape: Tool extends infer T ? (T extends { mode: "mark"; shape: infer S } ? S : never) : never, points: Vec2[], scale: number): JSX.Element {
+  const w = 2 / scale;
+  if (shape === "arrow" && points.length > 1) return <line x1={points[0]![0]} y1={points[0]![1]} x2={points.at(-1)![0]} y2={points.at(-1)![1]} stroke={MARK_COLOR} stroke-width={w} />;
+  if (shape === "area") return <polygon points={pts(points)} fill={MARK_COLOR} fill-opacity={0.1} stroke={MARK_COLOR} stroke-width={w} />;
+  return <polyline points={pts(points)} fill="none" stroke={MARK_COLOR} stroke-width={w} />;
+}
+
+// --- toolbar ------------------------------------------------------------------
+
+const MARK_TOOLS = [
+  { shape: "point", label: "Point", icon: "•" },
+  { shape: "path", label: "Path", icon: "〰" },
+  { shape: "area", label: "Area", icon: "◌" },
+  { shape: "arrow", label: "Arrow", icon: "→" },
+] as const;
+
+function same(a: Tool, b: Tool): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function Toolbar({ m, d }: { m: Model; d: D }): JSX.Element {
+  const kind = m.kind!;
+  const t = m.tool;
+  const btn = (tool: Tool, label: JSX.Element | string, title: string, extra = "") => (
+    <button class={`tool ${same(t, tool) ? "on" : ""} ${extra}`} title={title} data-tool={JSON.stringify(tool)} onClick={() => d({ type: "tool", tool })}>
+      {label}
+    </button>
+  );
+  const layer = t.mode === "paint" ? kind.layers.find((l) => l.id === t.layer) : undefined;
+  return (
+    <div class="toolbar">
+      <div class="group">
+        <div class="group-title">Paint</div>
+        {kind.layers.map((l) =>
+          btn(
+            { mode: "paint", layer: l.id, erase: t.mode === "paint" && t.erase },
+            <>
+              <span class="swatch" style={{ background: l.color }} />
+              {l.label}
+            </>,
+            `Paint ${l.label.toLowerCase()}`,
+          ),
+        )}
+        {t.mode === "paint" && (
+          <>
+            <label class="check">
+              <input type="checkbox" checked={t.erase} onChange={(e) => d({ type: "tool", tool: { ...t, erase: e.currentTarget.checked } })} /> erase
+            </label>
+            <label class="slider">
+              size
+              <input type="range" min={2} max={160} value={m.sizes[t.layer] ?? layer?.size ?? 20} onInput={(e) => d({ type: "size", layer: t.layer, size: Number(e.currentTarget.value) })} />
+            </label>
+          </>
+        )}
+        {btn({ mode: "label" }, "A  Label", "Place a name on the picture")}
+      </div>
+      <div class="group">
+        <div class="group-title">Point at</div>
+        <div class="row">{MARK_TOOLS.map((k) => btn({ mode: "mark", shape: k.shape }, k.icon, `${k.label}: a mark in your message`, "icon"))}</div>
+      </div>
+      <div class="group">
+        {btn({ mode: "pan" }, "✋ Pan", "Pan (or scroll; pinch or ⌘-scroll to zoom)")}
+        <div class="row">
+          <button class="tool icon" title="Undo (⌘Z)" disabled={m.undo.length === 0} onClick={() => d({ type: "undo" })}>
+            ↶
+          </button>
+          <button class="tool icon" title="Redo (⇧⌘Z)" disabled={m.redo.length === 0} onClick={() => d({ type: "redo" })}>
+            ↷
+          </button>
+          <button class="tool icon" title="Reset view" onClick={() => d({ type: "viewReset" })}>
+            ⌂
+          </button>
+        </div>
+      </div>
+      <div class="group">
+        <div class="group-title">Show</div>
+        <label class="check">
+          <input type="checkbox" checked={m.layersShown.render} onChange={(e) => d({ type: "show", render: e.currentTarget.checked })} /> drawing
+        </label>
+        <label class="slider">
+          paint
+          <input type="range" min={0} max={100} value={Math.round(m.layersShown.paint * 100)} onInput={(e) => d({ type: "show", paint: Number(e.currentTarget.value) / 100 })} />
+        </label>
+      </div>
+    </div>
+  );
+}
+
+// --- conversation -------------------------------------------------------------
+
+const STATE_LABEL: Record<Thread["state"], string> = {
+  open: "waiting",
+  working: "working",
+  question: "question for you",
+  done: "done",
+  declined: "declined",
+  resolved: "resolved",
+};
+
+function MessageView({ msg, focus, d }: { msg: MessageEntry; focus: boolean; d: D }): JSX.Element {
+  const numbers = markNumbers(msg.parts);
+  return (
+    <div class={`message by-${msg.by}`} data-message={msg.id}>
+      <div class="who">
+        {msg.by === "person" ? "you" : "agent"}
+        {msg.speech !== undefined && <span class="spoken" title={`live: ${msg.speech.live}`}> 🎙 {msg.speech.stt}</span>}
+      </div>
+      <div class="body">
+        {msg.parts.map((p, i) => {
+          if ("text" in p) return <span key={i}>{p.text}</span>;
+          if ("mark" in p) {
+            const mark = msg.marks.find((k) => k.id === p.mark);
+            return (
+              <span key={i} class={`chip ${focus ? "lit" : ""}`} title={mark?.shape.kind} onClick={() => d({ type: "focus", thread: msg.thread })}>
+                {numbers.get(p.mark)} {mark?.shape.kind}
+              </span>
+            );
+          }
+          return (
+            <figure key={i}>
+              <img src={`/${p.image}`} alt={p.caption ?? ""} />
+              {p.caption !== undefined && <figcaption>{p.caption}</figcaption>}
+            </figure>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function ThreadView({ t, focused, d }: { t: Thread; focused: boolean; d: D }): JSX.Element {
+  const items = [...t.messages.map((m) => ({ at: m.at, el: <MessageView key={m.id} msg={m} focus={focused} d={d} /> }))];
+  for (const s of t.states) {
+    if (s.note !== undefined) items.push({ at: s.at, el: <div key={`${s.at}-${s.action}`} class="state-note">{s.by === "agent" ? "agent" : "you"} · {s.action}: {s.note}</div> });
+  }
+  items.sort((a, b) => a.at.localeCompare(b.at));
+  return (
+    <section class={`thread state-${t.state} ${focused ? "focused" : ""}`} data-thread={t.id} onClick={() => !focused && d({ type: "focus", thread: t.id })}>
+      <header>
+        <span class={`badge ${t.state}`}>{STATE_LABEL[t.state]}</span>
+        <span class="title">{t.title}</span>
+        {t.state === "done" && (
+          <button
+            class="accept"
+            onClick={(e) => {
+              e.stopPropagation();
+              d({ type: "accept", thread: t.id });
+            }}
+          >
+            accept
+          </button>
+        )}
+      </header>
+      {focused ? items.map((i) => i.el) : <div class="preview">{t.messages.length} message{t.messages.length === 1 ? "" : "s"}</div>}
+    </section>
+  );
+}
+
+function Composer({ m, d }: { m: Model; d: D }): JSX.Element {
+  const c = m.composer;
+  const rec = c.recording;
+  const numbers = markNumbers(c.segments.map((s) => ("mark" in s ? { mark: s.mark } : { text: s.text })));
+  const lastText = c.segments.length - 1;
+  return (
+    <div class="composer">
+      <div class="to">
+        {c.thread === null ? "new thread" : <>reply in {m.work !== null ? (foldThreads(m.work.entries).get(c.thread)?.title.slice(0, 40) ?? c.thread) : c.thread}</>}
+        {c.thread !== null && (
+          <button class="link" onClick={() => d({ type: "composeThread", thread: null })}>
+            start new instead
+          </button>
+        )}
+      </div>
+      <div class="segments" onClick={() => document.querySelector<HTMLElement>(`[data-segment="${lastText}"]`)?.focus()}>
+        {c.segments.map((s: Segment, i) =>
+          "text" in s ? (
+            <span
+              key={i}
+              class="seg-text"
+              data-segment={i}
+              contentEditable
+              onInput={(e) => d({ type: "composeText", index: i, text: e.currentTarget.textContent ?? "" })}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  d({ type: "send" });
+                }
+              }}
+              ref={(el) => {
+                // Keep the DOM text in step with the model without fighting the caret while typing.
+                if (el !== null && el.textContent !== s.text && document.activeElement !== el) el.textContent = s.text;
+              }}
+            />
+          ) : (
+            <span key={i} class="chip lit" data-chip={s.mark}>
+              {numbers.get(s.mark)} {c.marks.find((k) => k.id === s.mark)?.shape.kind}
+              <button class="x" title="remove" onClick={() => d({ type: "composeRemoveMark", mark: s.mark })}>
+                ×
+              </button>
+            </span>
+          ),
+        )}
+        {rec !== null && (
+          <span class="live">
+            {rec.state === "transcribing" ? "transcribing… " : ""}
+            {rec.live.final} <i>{rec.live.interim}</i>
+          </span>
+        )}
+      </div>
+      <div class="actions">
+        <span class="hint">{rec?.state === "recording" ? "talk, and point at the picture as you go" : "type, and use the Point-at tools to put marks in your message"}</span>
+        {rec === null ? (
+          <button class="mic" title="Talk and point" onClick={() => d({ type: "voiceStart", t: now() })}>
+            🎙 talk
+          </button>
+        ) : rec.state === "recording" ? (
+          <>
+            <button class="mic on" onClick={() => d({ type: "voiceStop", t: now() })}>
+              ■ stop
+            </button>
+            <button class="link" onClick={() => d({ type: "voiceCancel" })}>
+              cancel
+            </button>
+          </>
+        ) : null}
+        <button class="send" disabled={rec !== null} onClick={() => d({ type: "send" })}>
+          send
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function Conversation({ m, d, entries }: { m: Model; d: D; entries: readonly Entry[] }): JSX.Element {
+  const all = [...foldThreads(entries).values()].sort((a, b) => b.updated.localeCompare(a.updated));
+  // The agent's latest progress line, while it is newer than any state change (a done clears it).
+  const lastProgress = [...entries].reverse().find((e) => e.type === "progress");
+  const lastState = [...entries].reverse().find((e) => e.type === "state");
+  const progress = lastProgress !== undefined && (lastState === undefined || lastProgress.at > lastState.at) ? lastProgress : undefined;
+  const agent = m.work!.agent;
+  return (
+    <div class="conversation">
+      <div class="agent-line">
+        <span class={`dot ${agent.running ? "busy" : ""}`} /> agent: {agent.adapter}
+        {agent.detail !== undefined && <span class="detail"> · {agent.detail}</span>}
+        {progress !== undefined && progress.type === "progress" && <div class="progress">{progress.text}</div>}
+      </div>
+      <div class="threads">
+        {all.length === 0 && <div class="empty">Say what you want to make. Paint rough shapes, then talk or type, pointing as you go.</div>}
+        {all.map((t) => (
+          <ThreadView key={t.id} t={t} focused={m.focus === t.id} d={d} />
+        ))}
+      </div>
+      {m.past === null && <Composer m={m} d={d} />}
+    </div>
+  );
+}
+
+// --- top bar and history ----------------------------------------------------------
+
+function TopBar({ m, d }: { m: Model; d: D }): JSX.Element {
+  const w = m.work!;
+  const saving = m.saving ? "saving…" : m.paintChangedAt !== null ? "unsaved" : "saved";
+  return (
+    <div class="topbar">
+      <span class="title">{w.info.title}</span>
+      <span class="kind">{m.kind?.title}</span>
+      <span class={`conn ${m.connection}`}>{m.connection}</span>
+      <span class="saved">{saving}</span>
+      <label class="history">
+        history
+        <select value={m.past?.sha ?? ""} onChange={(e) => d({ type: "historyAt", sha: e.currentTarget.value === "" ? null : e.currentTarget.value })}>
+          <option value="">now</option>
+          {w.history.map((c) => (
+            <option key={c.sha} value={c.sha}>
+              {c.sha.slice(0, 7)} {c.subject.slice(0, 60)}
+            </option>
+          ))}
+        </select>
+      </label>
+      {m.past !== null && <span class="past-note">looking at {m.past.sha.slice(0, 7)}: paint and conversation as they were (the drawing shows now). Esc returns.</span>}
+      {m.toast !== null && (
+        <span class="toast" onClick={() => d({ type: "toast", text: null })}>
+          {m.toast}
+        </span>
+      )}
+    </div>
+  );
+}
+
+export function view(m: Model, d: D): JSX.Element {
+  if (m.work === null || m.kind === null) return <div class="loading">connecting… ({m.connection})</div>;
+  const entries = m.past?.entries ?? m.work.entries;
+  const paint = m.past?.paint ?? m.paint;
+  // Marks on the canvas: the composer's, and the focused thread's.
+  const shown: { mark: Mark; n: number; color: string }[] = [];
+  const composerNumbers = markNumbers(m.composer.segments.map((s) => ("mark" in s ? { mark: s.mark } : { text: s.text })));
+  for (const k of m.composer.marks) shown.push({ mark: k, n: composerNumbers.get(k.id) ?? m.composer.marks.indexOf(k) + 1, color: MARK_COLOR });
+  if (m.focus !== null) {
+    const t = foldThreads(entries).get(m.focus);
+    for (const msg of t?.messages ?? []) {
+      const n = markNumbers(msg.parts);
+      for (const k of msg.marks) shown.push({ mark: k, n: n.get(k.id) ?? 0, color: msg.by === "agent" ? AGENT_MARK_COLOR : MARK_COLOR });
+    }
+  }
+  return (
+    <div class="app" tabIndex={-1} onKeyDown={(e) => {
+      const target = e.target as HTMLElement;
+      if (target.isContentEditable || target.tagName === "INPUT" || target.tagName === "SELECT") return;
+      d({ type: "key", key: e.key, meta: e.metaKey || e.ctrlKey, shift: e.shiftKey });
+    }}>
+      <TopBar m={m} d={d} />
+      <div class="main">
+        <Toolbar m={m} d={d} />
+        <Stage m={m} d={d} paint={paint} shownMarks={shown} />
+        <Conversation m={m} d={d} entries={entries} />
+      </div>
+    </div>
+  );
+}

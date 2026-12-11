@@ -1,0 +1,167 @@
+// The journal's vocabulary, shared by the server, the page and the CLI
+// (DESIGN.md, "The journal"). Pure: no Node or DOM APIs, so the page bundles it.
+//
+// A message is commentary with marks inside it: text and pointing gestures
+// interleaved, the way a person talks while pointing ("put the castle here
+// [point], and run a road down to there [path]"). Every message belongs to a
+// thread; a thread is the unit with a lifecycle (open, working, ...).
+
+export type Who = "person" | "agent";
+export type Vec2 = [number, number];
+
+/** A pointing gesture in work coordinates. */
+export type Shape =
+  | { kind: "point"; at: Vec2 }
+  | { kind: "path"; points: Vec2[] }
+  | { kind: "area"; points: Vec2[] }
+  | { kind: "arrow"; from: Vec2; to: Vec2 };
+
+/** A mark: a shape, when it was made (ms from the message's start; voice uses it to place the mark among the words). */
+export type Mark = { id: string; shape: Shape; t?: number };
+
+/** One piece of a message: words, a mark (by id), or a picture (an asset path in the work). */
+export type Part = { text: string } | { mark: string } | { image: string; caption?: string };
+
+export type Speech = {
+  /** The browser's live transcript, before the high-quality pass replaced it. */
+  live: string;
+  /** The high-quality transcript's service, or "live" when it fell back to the live text. */
+  stt: string;
+  /** The recording, an asset path in the work. */
+  audio?: string;
+};
+
+export type State = "open" | "working" | "question" | "done" | "declined" | "resolved";
+
+/** A state change; `answer` (a reply to a question) and `reopen` (a reply after done) lead back to open. */
+export type Action = "claim" | "ask" | "answer" | "done" | "decline" | "accept" | "reopen";
+
+type Base = { at: string; commit: string | null };
+
+export type MessageEntry = Base & {
+  type: "message";
+  id: string;
+  thread: string;
+  by: Who;
+  parts: Part[];
+  marks: Mark[];
+  speech?: Speech;
+};
+
+export type StateEntry = Base & { type: "state"; thread: string; by: Who; action: Action; to: State; note?: string };
+
+/** What the agent is doing now; shown live, not kept in a thread. */
+export type ProgressEntry = Base & { type: "progress"; by: "agent"; text: string; thread?: string };
+
+/** The person's paint was committed (`commit` is that commit). */
+export type PaintEntry = Base & { type: "paint"; by: "person"; summary: string };
+
+export type Entry = MessageEntry | StateEntry | ProgressEntry | PaintEntry;
+
+type Unstamped<E> = E extends Entry ? Omit<E, "at" | "commit"> : never;
+export type NewEntry = Unstamped<Entry>;
+
+/** Who may take each action, from which states, and where it leads. */
+export const TRANSITIONS: Readonly<Record<Action, { by: Who; from: readonly State[]; to: State }>> = {
+  claim: { by: "agent", from: ["open"], to: "working" },
+  ask: { by: "agent", from: ["open", "working"], to: "question" },
+  answer: { by: "person", from: ["question"], to: "open" },
+  done: { by: "agent", from: ["open", "working"], to: "done" },
+  decline: { by: "agent", from: ["open", "working", "question"], to: "declined" },
+  accept: { by: "person", from: ["done"], to: "resolved" },
+  reopen: { by: "person", from: ["done", "declined", "resolved"], to: "open" },
+};
+
+export type Thread = {
+  id: string;
+  /** The first message's text, for lists. */
+  title: string;
+  state: State;
+  messages: MessageEntry[];
+  /** Every state change, in order. */
+  states: StateEntry[];
+  /** The commit named by the latest `done`. */
+  doneCommit: string | null;
+  /** The latest entry's time. */
+  updated: string;
+};
+
+export class JournalError extends Error {
+  override name = "JournalError";
+}
+
+/** The words of a message, with each mark as `[kind]` and each picture as `[image]`: for titles and lists. */
+export function plainText(m: Pick<MessageEntry, "parts" | "marks">): string {
+  const marks = new Map(m.marks.map((k) => [k.id, k]));
+  return m.parts
+    .map((p) => ("text" in p ? p.text : "mark" in p ? `[${marks.get(p.mark)?.shape.kind ?? "mark"}]` : "[image]"))
+    .join("")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * What a reply does to its thread's state when the person writes into it: an
+ * answer to a question, a reopen after done/declined/resolved, nothing while
+ * open or working.
+ */
+export function replyAction(state: State): Action | null {
+  if (state === "question") return "answer";
+  if (state === "done" || state === "declined" || state === "resolved") return "reopen";
+  return null;
+}
+
+/** Fold the entries into threads, in the order they started. */
+export function threads(entries: readonly Entry[]): Map<string, Thread> {
+  const out = new Map<string, Thread>();
+  for (const e of entries) {
+    if (e.type === "message") {
+      let t = out.get(e.thread);
+      if (t === undefined) {
+        t = { id: e.thread, title: plainText(e).slice(0, 80), state: "open", messages: [], states: [], doneCommit: null, updated: e.at };
+        out.set(e.thread, t);
+      }
+      t.messages.push(e);
+      t.updated = e.at;
+    } else if (e.type === "state") {
+      const t = out.get(e.thread);
+      if (t === undefined) continue;
+      t.state = e.to;
+      t.states.push(e);
+      t.updated = e.at;
+      if (e.action === "done") t.doneCommit = e.commit;
+    }
+  }
+  return out;
+}
+
+/** Check an action against a thread's state; returns the state it leads to. */
+export function transition(t: Pick<Thread, "id" | "state">, action: Action, by: Who): State {
+  const rule = TRANSITIONS[action];
+  if (rule.by !== by) throw new JournalError(`${action} is the ${rule.by}'s to take, not the ${by}'s`);
+  if (!rule.from.includes(t.state)) {
+    throw new JournalError(`cannot ${action} ${t.id}: it is ${t.state} (${action} takes ${rule.from.join(", ")})`);
+  }
+  return rule.to;
+}
+
+/** Parse journal text. A torn last line (a write in progress) is skipped; a bad line before the end is an error. */
+export function parseJournal(text: string): Entry[] {
+  const lines = text.split("\n");
+  const entries: Entry[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (line.trim() === "") continue;
+    try {
+      entries.push(JSON.parse(line) as Entry);
+    } catch {
+      if (lines.slice(i + 1).some((l) => l.trim() !== "")) throw new JournalError(`journal line ${i + 1} is not JSON`);
+    }
+  }
+  return entries;
+}
+
+/** Threads waiting on the agent. */
+export function openThreads(entries: readonly Entry[]): Thread[] {
+  return [...threads(entries).values()].filter((t) => t.state === "open");
+}
