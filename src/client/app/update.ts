@@ -330,6 +330,10 @@ export function update(m: Model, msg: Msg): Result {
       return msg.type === "voiceCancel" ? [next, [{ type: "voice", action: "cancel" }]] : [{ ...next, toast: `voice: ${msg.message}` }, [{ type: "later", ms: 6000, msg: { type: "toast", text: null } }]];
     }
 
+    case "hoverMessage":
+      return m.hoverMessage === msg.message ? [m, []] : [{ ...m, hoverMessage: msg.message }, []];
+    case "toggleMarks":
+      return [{ ...m, markToggles: { ...m.markToggles, [msg.message]: msg.shown } }, []];
     case "hoverMark":
       return m.hoverMark === msg.mark ? [m, []] : [{ ...m, hoverMark: msg.mark }, []];
     case "labelText":

@@ -524,3 +524,11 @@ test("redo survives the caret being put back after an undo", () => {
   m = fold(m, [{ type: "composeCaret", index: 0, offset: 0 }, key("z", true, true)]).m;
   assert.equal(m.composer.marks.length, 1);
 });
+
+test("a message's marks: hovering it, and showing or hiding them, are page state", () => {
+  let m = fold(plain(), [{ type: "hoverMessage", message: "e1" }]).m;
+  assert.equal(m.hoverMessage, "e1");
+  m = fold(m, [{ type: "toggleMarks", message: "e1", shown: false }, { type: "hoverMessage", message: null }]).m;
+  assert.deepEqual(m.markToggles, { e1: false });
+  assert.equal(m.hoverMessage, null);
+});

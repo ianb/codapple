@@ -96,6 +96,13 @@ export type Model = {
   past: Past | null;
   /** The mark under the pointer, on the canvas or as a chip: both light up, and the canvas shows the words around it. */
   hoverMark: string | null;
+  /** The message under the pointer in the conversation: its marks show on the canvas while it is. */
+  hoverMessage: string | null;
+  /**
+   * Messages whose marks are shown (true) or hidden (false) by the person's
+   * choice; the rest follow the default: the latest exchange of the focused thread.
+   */
+  markToggles: Record<string, boolean>;
   /** A label being written at a point; done, it is a label mark in the message. */
   labelDraft: { at: Vec2; text: string } | null;
   toast: string | null;
@@ -155,6 +162,8 @@ export type Msg =
   | { type: "labelCommit"; at?: Vec2 }
   | { type: "labelCancel" }
   | { type: "hoverMark"; mark: string | null }
+  | { type: "hoverMessage"; message: string | null }
+  | { type: "toggleMarks"; message: string; shown: boolean }
   | { type: "historyAt"; sha: string | null }
   /** One commit older (+1) or newer (-1); from now, older steps into history. Newer than the newest stays: back to now is its own act. */
   | { type: "historyStep"; delta: 1 | -1 }
@@ -202,6 +211,8 @@ export function initModel(flags: Flags): Model {
     focus: null,
     past: null,
     hoverMark: null,
+    hoverMessage: null,
+    markToggles: {},
     labelDraft: null,
     toast: null,
     pending: {},
@@ -217,5 +228,5 @@ export function composerParts(c: Composer): Part[] {
 
 /** The parts of the model a page keeps across a reload (the work itself comes again from the server). */
 export function persisted(m: Model): Partial<Model> {
-  return { seq: m.seq, tool: m.tool, sizes: m.sizes, view: m.view, fitted: m.fitted, layersShown: m.layersShown, composer: { ...m.composer, recording: null, marks: m.composer.marks.filter((k) => m.composer.segments.some((s) => "mark" in s && s.mark === k.id)) }, workId: m.workId, focus: m.focus, panel: m.panel };
+  return { seq: m.seq, tool: m.tool, sizes: m.sizes, view: m.view, fitted: m.fitted, layersShown: m.layersShown, composer: { ...m.composer, recording: null, marks: m.composer.marks.filter((k) => m.composer.segments.some((s) => "mark" in s && s.mark === k.id)) }, workId: m.workId, focus: m.focus, panel: m.panel, markToggles: m.markToggles };
 }
