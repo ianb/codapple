@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Entry } from "../src/shared/journal.js";
 import type { Effect, Model, Msg } from "../src/client/app/model.js";
 import { composerParts, initModel } from "../src/client/app/model.js";
-import { HISTORY_FADE_MS, update } from "../src/client/app/update.js";
+import { update } from "../src/client/app/update.js";
 import type { ServerEvent, WorkSnapshot } from "../src/shared/protocol.js";
 
 type Run = { m: Model; fx: Effect[] };
@@ -505,20 +505,6 @@ test("history: ← from now steps to the newest commit and asks for it; ← and 
   assert.notEqual(c.m.past, null); // back to now is its own act
   assert.equal(fold(c.m, [key("Escape")]).m.past, null);
   assert.equal(fold(c.m, [{ type: "historyAt", sha: null }]).m.past, null);
-});
-
-test("history: the scrub controls fade after the last step, and a move or a key brings them back", () => {
-  const a = fold(withHistory(), [{ type: "historyStep", delta: 1 }]);
-  const fades = a.fx.filter((e): e is Extract<Effect, { type: "later" }> => e.type === "later");
-  assert.deepEqual(fades.map((e) => e.ms), [HISTORY_FADE_MS]);
-  const b = fold(a.m, [{ type: "historyStep", delta: 1 }]);
-  // The first pause's timer is stale now: only the latest fades them.
-  assert.equal(fold(b.m, [fades[0]!.msg]).m.past!.awake, true);
-  const latest = b.fx.filter((e): e is Extract<Effect, { type: "later" }> => e.type === "later").at(-1)!;
-  const faded = fold(b.m, [latest.msg]).m;
-  assert.equal(faded.past!.awake, false);
-  assert.equal(fold(faded, [ptr("move", 5, 5, 0)]).m.past!.awake, true);
-  assert.equal(fold(faded, [key("Shift")]).m.past!.awake, true);
 });
 
 test("history: a late answer for a commit stepped past is dropped; the canvas does not paint or mark", () => {

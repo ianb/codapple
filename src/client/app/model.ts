@@ -106,17 +106,13 @@ export type Model = {
 /**
  * History: the work as of a commit, instead of now. Paint and conversation come
  * from the commit, and the drawing is the sketch as it was then (`sketch`:
- * undefined while it loads, null when that commit had none). `awake` is
- * whether the scrub controls show: they fade after a pause and come back on a
- * move or a key; `wake` counts wakings, so only the latest pause fades them.
+ * undefined while it loads, null when that commit had none).
  */
 export type Past = {
   sha: string;
   paint: Paint | null;
   entries: Entry[];
   sketch?: SketchState | null;
-  awake: boolean;
-  wake: number;
 };
 
 export type PendingKind = "paint" | "message" | "transcribe" | "accept" | "at";
@@ -161,8 +157,6 @@ export type Msg =
   | { type: "historyAt"; sha: string | null }
   /** One commit older (+1) or newer (-1); from now, older steps into history. Newer than the newest stays: back to now is its own act. */
   | { type: "historyStep"; delta: 1 | -1 }
-  /** The scrub controls fade after a pause, unless woken since (`wake` names the pause). */
-  | { type: "historyIdle"; wake: number }
   | { type: "key"; key: string; meta: boolean; shift: boolean }
   | { type: "reply"; id: string; ok: boolean; data: unknown }
   | { type: "toast"; text: string | null };

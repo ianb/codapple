@@ -552,7 +552,7 @@ function when(iso: string): string {
   return `${t.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ${t.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
 }
 
-/** Over the picture in history: step and scrub through commits. It fades after a pause; a move or key brings it back. */
+/** Over the picture in history: step and scrub through commits. It stays up until back to now. */
 function Scrubber({ m, past, d }: { m: Model; past: Past; d: D }): JSX.Element {
   const list = m.work!.history;
   const at = list.findIndex((c) => c.sha === past.sha);
@@ -560,7 +560,7 @@ function Scrubber({ m, past, d }: { m: Model; past: Past; d: D }): JSX.Element {
   // The slider runs oldest (left) to newest (right); the list is newest first.
   const pos = list.length - 1 - at;
   return (
-    <div class={`scrubber ${past.awake ? "" : "faded"}`} onPointerDown={(e) => e.stopPropagation()}>
+    <div class="scrubber" onPointerDown={(e) => e.stopPropagation()}>
       <button title="Older (←)" disabled={at >= list.length - 1} onClick={() => d({ type: "historyStep", delta: 1 })}>
         ◀
       </button>

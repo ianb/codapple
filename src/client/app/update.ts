@@ -137,8 +137,8 @@ export function update(m: Model, msg: Msg): Result {
       const p: Vec2 = [(msg.x - m.view.x) / m.view.scale, (msg.y - m.view.y) / m.view.scale];
       const screen: Vec2 = [msg.x, msg.y];
       if (msg.phase === "leave") return [{ ...m, hover: null }, []];
-      // In history the canvas is for looking: a move brings the scrub controls back.
-      if (m.past !== null) return msg.phase === "move" && !m.past.awake ? wakePast(m) : [m, []];
+      // In history the canvas is for looking.
+      if (m.past !== null) return [m, []];
       if (msg.phase === "down") {
         if (m.past !== null) return [m, []];
         const pan = m.tool.mode === "pan" || msg.button === 1;
@@ -350,11 +350,9 @@ export function update(m: Model, msg: Msg): Result {
       const list = m.work?.history ?? [];
       const at = m.past === null ? -1 : list.findIndex((c) => c.sha === m.past!.sha);
       const next = list[Math.min(list.length - 1, Math.max(0, at + msg.delta))];
-      if (next === undefined || (m.past !== null && next.sha === m.past.sha)) return m.past === null ? [m, []] : wakePast(m);
+      if (next === undefined || (m.past !== null && next.sha === m.past.sha)) return [m, []];
       return goToPast(m, next.sha);
     }
-    case "historyIdle":
-      return m.past === null || m.past.wake !== msg.wake ? [m, []] : [{ ...m, past: { ...m.past, awake: false } }, []];
 
     case "key": {
       if (msg.key === "Escape") {
@@ -365,7 +363,6 @@ export function update(m: Model, msg: Msg): Result {
       }
       if (msg.key === "ArrowLeft") return update(m, { type: "historyStep", delta: 1 });
       if (msg.key === "ArrowRight" && m.past !== null) return update(m, { type: "historyStep", delta: -1 });
-      if (m.past !== null) return wakePast(m);
       if (msg.meta && msg.key.toLowerCase() === "z") return update(m, { type: msg.shift ? "redo" : "undo" });
       return [m, []];
     }
@@ -420,22 +417,12 @@ export function update(m: Model, msg: Msg): Result {
   }
 }
 
-/** How long the scrub controls stay after the last step, move or key. */
-export const HISTORY_FADE_MS = 2500;
-
-function wakePast(m: Model): Result {
-  if (m.past === null) return [m, []];
-  const wake = m.past.wake + 1;
-  return [{ ...m, past: { ...m.past, awake: true, wake } }, [{ type: "later", ms: HISTORY_FADE_MS, msg: { type: "historyIdle", wake } }]];
-}
-
 /** Look at the work as of `sha`; what was shown stays until the commit's paint, conversation and drawing arrive. */
 function goToPast(m: Model, sha: string): Result {
   const [id, m2] = fresh(m, "req");
   const prev = m2.past;
-  const past = { sha, paint: prev?.paint ?? null, entries: prev?.entries ?? [], ...(prev?.sketch === undefined ? {} : { sketch: prev.sketch }), awake: true, wake: prev?.wake ?? 0 };
-  const [woken, fx] = wakePast({ ...m2, labelDraft: null, gesture: null, pending: { ...m2.pending, [id]: "at" }, pastRequests: { ...m2.pastRequests, [id]: sha }, past });
-  return [woken, [{ type: "http", id, method: "GET", path: `/api/at/${sha}` }, ...fx]];
+  const past = { sha, paint: prev?.paint ?? null, entries: prev?.entries ?? [], ...(prev?.sketch === undefined ? {} : { sketch: prev.sketch }) };
+  return [{ ...m2, labelDraft: null, gesture: null, pending: { ...m2.pending, [id]: "at" }, pastRequests: { ...m2.pastRequests, [id]: sha }, past }, [{ type: "http", id, method: "GET", path: `/api/at/${sha}` }]];
 }
 
 function dropKey<T>(r: Record<string, T>, key: string): Record<string, T> {
