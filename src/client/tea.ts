@@ -25,6 +25,8 @@ export type App<Model, Msg> = {
   dispatch: Dispatch<Msg>;
   model: () => Model;
   log: () => ClientLogRecord[];
+  /** Development: show this model instead (a replayed state), logged as a fresh init. */
+  replace: (m: Model) => void;
 };
 
 const LOG_KEEP = 20000;
@@ -77,7 +79,11 @@ export function startApp<Model, Msg, Effect>(spec: AppSpec<Model, Msg, Effect>):
     if (frame === 0) frame = requestAnimationFrame(draw);
   };
 
-  // The log goes up in batches.
+  // The log goes up in batches, and whatever is left when the page goes away.
+  window.addEventListener("pagehide", () => {
+    if (unsent.length > 0) navigator.sendBeacon("/api/client-log", new Blob([JSON.stringify(unsent)], { type: "application/json" }));
+    unsent = [];
+  });
   setInterval(() => {
     if (unsent.length === 0) return;
     const batch = unsent;
@@ -101,7 +107,12 @@ export function startApp<Model, Msg, Effect>(spec: AppSpec<Model, Msg, Effect>):
   // The starting model, so the log replays: init, then every msg in order.
   record("init", model);
   draw();
-  const app: App<Model, Msg> = { dispatch, model: () => model, log: () => log };
+  const replace = (m: Model): void => {
+    model = m;
+    record("init", model);
+    draw();
+  };
+  const app: App<Model, Msg> = { dispatch, model: () => model, log: () => log, replace };
   (window as unknown as { codapple: unknown }).codapple = app;
   return app;
 }

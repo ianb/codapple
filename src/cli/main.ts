@@ -4,7 +4,8 @@
 // driven from a script or a test. `serve` runs the page; `dev …` are the
 // development tools (dev.ts).
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, readdirSync, watch } from "node:fs";
+import { copyFileSync, existsSync, readdirSync, rmSync, watch, writeFileSync } from "node:fs";
+import { OVERLAY_FILE, overlaySketch, shownMarks } from "../node/overlay.js";
 import { createRequire } from "node:module";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -46,7 +47,9 @@ the agent's:
   done <thread> <text>          commit the work, then -> done, naming that commit
   decline <thread> <text>       -> declined, saying why
   progress <text> [--thread t]  what you are doing now (shown live)
-  render [--out dir]            render the sketch with dapple; prints the frame's path
+  render [--thread t] [--paint] [--out dir]
+                                render the sketch with dapple; prints the frame's path. --thread draws that
+                                thread's marks over it, numbered as the person sees them; --paint adds their paint
 
 the person's (the page does these):
   init <dir> [--kind map|picture] [--title t] [--intention text] [--size WxH]
@@ -138,7 +141,7 @@ function summarizePaint(dir: string): string[] {
     const ys = pts.map((p) => p[1]);
     const erases = strokes.filter((s) => s.erase === true).length;
     lines.push(
-      `  ${layer}: ${strokes.length} strokes${erases > 0 ? ` (${erases} erasing)` : ""}, within ${Math.round(Math.min(...xs))},${Math.round(Math.min(...ys))}..${Math.round(Math.max(...xs))},${Math.round(Math.max(...ys))}`,
+      `  ${layer}: ${strokes.length} stroke${strokes.length === 1 ? "" : "s"}${erases > 0 ? ` (${erases} erasing)` : ""}, within ${Math.round(Math.min(...xs))},${Math.round(Math.min(...ys))}..${Math.round(Math.max(...xs))},${Math.round(Math.max(...ys))}`,
     );
   }
   for (const l of paint.labels) lines.push(`  label "${l.text}" at ${l.at.map(Math.round).join(",")}${l.area ? ` naming an area of ${l.area.length} points` : ""}`);
@@ -160,7 +163,8 @@ function read(dir: string, json: boolean): void {
   console.log(`\npaint (${kind.base.label} under everything; layers ${kind.layers.map((l) => l.id).join(", ")}):`);
   for (const l of summarizePaint(dir)) console.log(l);
   console.log(`\nfiles: ${SKETCH_FILE} is yours to write (a dapple TEA sketch); it imports ./paint-tea.js (generated from the paint; never edit).`);
-  console.log(`render it: codapple render, then look at the PNG it prints.`);
+  console.log(`dapple's docs (how to draw): ${dappleDocs()} (read start.md whole first; its index names the topic files)`);
+  console.log(`render it: codapple render, then look at the PNG it prints; codapple render --thread <t> --paint shows the person's marks and paint over it.`);
   const live = all.filter((t) => t.state !== "resolved");
   console.log(`\nthreads not resolved: ${live.length}`);
   for (const t of live) printThread(t, false);
@@ -170,15 +174,36 @@ function read(dir: string, json: boolean): void {
 
 const require = createRequire(import.meta.url);
 
-/** The dapple launcher codapple depends on. */
-export function dappleBin(): string {
-  return join(dirname(require.resolve("@ianb/dapple/package.json")), "bin", "dapple.js");
+/** dapple's docs folder. */
+export function dappleDocs(): string {
+  return join(dirname(require.resolve("@ianb/dapple")), "..", "..", "docs");
 }
 
-/** Render the work's sketch with dapple; returns the last frame's path. */
-export function render(dir: string, out?: string): { frame: string; transcript: string; ok: boolean; output: string } {
-  const outDir = resolve(out ?? join(localDir(dir, "render"), "latest"));
-  const run = spawnSync(process.execPath, [dappleBin(), "run", join(dir, SKETCH_FILE), "--out", outDir, "--frames", "1"], { encoding: "utf8" });
+/** The dapple launcher codapple depends on. */
+export function dappleBin(): string {
+  // The package's root export is src/exports/core.ts; the launcher is bin/dapple.js beside src/.
+  return join(dirname(require.resolve("@ianb/dapple")), "..", "..", "bin", "dapple.js");
+}
+
+/**
+ * Render the work's sketch with dapple; returns the last frame's path. With a
+ * thread, its marks are drawn over the render (and with `paint`, the person's
+ * paint too), numbered as the page shows them.
+ */
+export function render(dir: string, opts: { out?: string; thread?: Thread; paint?: boolean } = {}): { frame: string; transcript: string; ok: boolean; output: string } {
+  const overlay = opts.thread !== undefined || opts.paint === true;
+  const outDir = resolve(opts.out ?? join(localDir(dir, "render"), overlay ? "marked" : "latest"));
+  let entry = join(dir, SKETCH_FILE);
+  if (overlay) {
+    entry = join(dir, OVERLAY_FILE);
+    writeFileSync(entry, overlaySketch({ marks: opts.thread === undefined ? [] : shownMarks(opts.thread), paint: opts.paint === true ? readPaint(dir) : null, kind: kindOf(readInfo(dir).kind) }));
+  }
+  let run: ReturnType<typeof spawnSync>;
+  try {
+    run = spawnSync(process.execPath, [dappleBin(), "run", entry, "--out", outDir, "--frames", "1", ...(overlay ? ["--no-typecheck"] : [])], { encoding: "utf8" });
+  } finally {
+    if (overlay) rmSync(entry, { force: true });
+  }
   const output = `${run.stdout}${run.stderr}`.trim();
   const frames = existsSync(outDir) ? readdirSync(outDir).filter((f) => f.endsWith(".png")).sort() : [];
   return { frame: frames.length > 0 ? join(outDir, frames.at(-1)!) : "", transcript: join(outDir, "transcript.md"), ok: run.status === 0, output };
@@ -208,6 +233,7 @@ export async function main(argv: string[]): Promise<void> {
       out: { type: "string" },
       json: { type: "boolean" },
       full: { type: "boolean" },
+      paint: { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -282,7 +308,7 @@ export async function main(argv: string[]): Promise<void> {
       appendEntry(dir, { type: "progress", by: "agent", text: need(args, 1, "text").join(" "), ...(v.thread === undefined ? {} : { thread: v.thread }) });
       return;
     case "render": {
-      const r = render(dir, v.out);
+      const r = render(dir, { ...(v.out === undefined ? {} : { out: v.out }), ...(v.thread === undefined ? {} : { thread: findThread(dir, v.thread) }), paint: v.paint === true });
       if (!r.ok) {
         console.error(r.output);
         process.exitCode = 1;

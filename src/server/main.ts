@@ -212,7 +212,7 @@ export async function serve(opts: ServeOptions): Promise<Served> {
   const watchers: FSWatcher[] = [
     watch(dir, (_event, name) => {
       if (name === JOURNAL_FILE) readNewEntries();
-      else if (name !== null && name.endsWith("-tea.ts")) {
+      else if (name !== null && name.endsWith("-tea.ts") && !name.startsWith("codapple-")) {
         clearTimeout(sketchTimer);
         sketchTimer = setTimeout(() => void rebuildSketch(), 60);
       }

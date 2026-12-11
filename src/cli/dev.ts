@@ -20,9 +20,11 @@ export const DEV_USAGE = `usage: codapple dev <tool> [options]
   state [--work dir]                    the open page's Model, as JSON
   page-log [--work dir]                 the open page's last 500 log records
   logs [stream] [--work dir] [-n N]     the last N lines of .codapple/logs/<stream>.jsonl (server, client, agent)
-  replay [--work dir] [--session s] [--upto seq]
-                                        fold a page session's logged msgs through update, in Node; prints the Model
-  sessions [--work dir]                 page sessions in client.jsonl, with their sizes`;
+  replay [--work dir] [--session s] [--upto seq] [--out png]
+                                        fold a page session's logged msgs through update, in Node; prints the Model,
+                                        or with --out shows it in a headless page and screenshots it
+  sessions [--work dir]                 page sessions in client.jsonl, with their sizes
+  demo <dir> [--intention text]         a work with sample paint and a first request (an archipelago)`;
 
 const ROOT = resolve(new URL("../../", import.meta.url).pathname);
 const DEV_WORK = join(ROOT, "works/dev");
@@ -85,6 +87,7 @@ export async function dev(argv: string[]): Promise<void> {
       session: { type: "string" },
       upto: { type: "string" },
       n: { type: "string", short: "n" },
+      intention: { type: "string" },
     },
   });
   switch (tool) {
@@ -92,6 +95,14 @@ export async function dev(argv: string[]): Promise<void> {
     case "help":
       console.log(DEV_USAGE);
       return;
+    case "demo": {
+      const { makeDemo } = await import("../dev/demo.js");
+      const target = positionals[0];
+      if (target === undefined) throw new UsageError("expected a folder for the demo work");
+      const intention = v.intention ?? "A storybook map of a windy archipelago: fishing villages, sea cliffs, old ruins inland.";
+      console.log(`demo work made: ${makeDemo(resolve(target), intention)}`);
+      return;
+    }
     case "serve": {
       const target = resolve(positionals[0] ?? DEV_WORK);
       if (!existsSync(join(target, "work.json"))) {
@@ -160,7 +171,23 @@ export async function dev(argv: string[]): Promise<void> {
       if (session === undefined) throw new UsageError("no page sessions logged yet");
       const { model, msgs } = replay(records, session, v.upto === undefined ? Infinity : Number(v.upto));
       console.error(`session ${session}: ${msgs} msgs folded`);
-      console.log(JSON.stringify(model, null, 2));
+      if (v.out === undefined) {
+        console.log(JSON.stringify(model, null, 2));
+        return;
+      }
+      // Show the replayed model in a page and screenshot it.
+      const { open, settled } = await import("../dev/browser.js");
+      const opened = await open(serverUrl(work(v.work)));
+      try {
+        await settled(opened.page);
+        await opened.page.evaluate((m) => (window as unknown as { codapple: { replace: (m: unknown) => void } }).codapple.replace(m), { ...model, connection: "live" } as unknown);
+        await settled(opened.page);
+        const out = resolve(v.out);
+        await opened.page.screenshot({ path: out });
+        console.log(out);
+      } finally {
+        await opened.close();
+      }
       return;
     }
     default:

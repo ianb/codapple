@@ -4,8 +4,8 @@ Work only through these, in this folder:
 - `codapple read` first: the intention, what the paint means, the paint itself, and the threads not resolved.
 - `codapple claim <thread>` before you start on an open thread.
 - `codapple progress "…" --thread <thread>` as you go, so the person sees what you are doing.
-- Edit `sketch-tea.ts` (a dapple TEA sketch; it imports the paint from `./paint-tea.js`, which is generated: never edit it). The dapple docs are in the `@ianb/dapple` package: start with its docs/start.md.
-- `codapple render` to render it, then look at the PNG it prints. Look before you claim it is done.
+- Edit `sketch-tea.ts` (a dapple TEA sketch; it imports the paint from `./paint-tea.js`, which is generated: never edit it). `codapple read` names the folder of dapple's docs: read its start.md whole before you write drawing code.
+- `codapple render` to render it, then look at the PNG it prints. `codapple render --thread <thread>` draws the person's marks over it, numbered as in their message, so you see where they pointed; add `--paint` to see their paint too. Look before you claim it is done.
 - `codapple say "…" --thread <thread>` to answer; `codapple show <png> --thread <thread>` to show a picture.
 - `codapple ask <thread> "…"` when you need the person to decide something; `codapple done <thread> "what you did"` when it is done (this commits); `codapple decline <thread> "why"` when you will not do it.
 

@@ -158,6 +158,27 @@ function mockAgent(ctx: AgentContext): AgentAdapter {
 
 const PROMPT = fileURLToPath(new URL("./agent-prompt.md", import.meta.url));
 
+/** What a stream-json record says the agent is doing, in a few words, for the page's status line. */
+export function activity(r: Record<string, unknown>): string | null {
+  if (r["type"] !== "assistant") return null;
+  const content = (r["message"] as { content?: { type: string; name?: string; input?: Record<string, unknown> }[] } | undefined)?.content ?? [];
+  const use = content.findLast((c) => c.type === "tool_use");
+  if (use === undefined) return content.some((c) => c.type === "text") ? "thinking aloud" : null;
+  const input = use.input ?? {};
+  const file = typeof input["file_path"] === "string" ? String(input["file_path"]).split("/").pop() : undefined;
+  switch (use.name) {
+    case "Bash":
+      return `running ${String(input["command"] ?? "").slice(0, 60)}`;
+    case "Read":
+      return `reading ${file ?? "a file"}`;
+    case "Edit":
+    case "Write":
+      return `writing ${file ?? "a file"}`;
+    default:
+      return `using ${use.name ?? "a tool"}`;
+  }
+}
+
 function claudeAgent(ctx: AgentContext): AgentAdapter {
   let child: ChildProcess | null = null;
   let sessionFile = join(localDir(ctx.dir), "claude-session");
@@ -195,9 +216,13 @@ function claudeAgent(ctx: AgentContext): AgentAdapter {
         }
       });
       for (const r of records) {
-        if (r["type"] === "system" && typeof r["session_id"] === "string") writeFileSync(sessionFile, r["session_id"]);
+        if (r["type"] === "system" && r["subtype"] === "init" && typeof r["session_id"] === "string") writeFileSync(sessionFile, r["session_id"]);
+        const doing = activity(r);
+        if (doing !== null) ctx.status({ running: true, detail: doing });
       }
-      ctx.log.stream("agent", records.map((r) => ({ at: new Date().toISOString(), adapter: "claude", ...r })));
+      // Thinking-token counts arrive many times a second and say nothing.
+      const kept = records.filter((r) => !(r["type"] === "system" && r["subtype"] === "thinking_tokens"));
+      ctx.log.stream("agent", kept.map((r) => ({ at: new Date().toISOString(), adapter: "claude", ...r })));
     });
     proc.stderr?.on("data", (d: Buffer) => ctx.log.warn("agent.claude-stderr", { text: d.toString().slice(0, 500) }));
     proc.on("close", (code) => {
