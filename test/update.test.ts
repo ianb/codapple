@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Entry } from "../src/shared/journal.js";
 import type { Effect, Model, Msg } from "../src/client/app/model.js";
 import { composerParts, initModel } from "../src/client/app/model.js";
-import { update } from "../src/client/app/update.js";
+import { HISTORY_FADE_MS, update } from "../src/client/app/update.js";
 import type { ServerEvent, WorkSnapshot } from "../src/shared/protocol.js";
 
 type Run = { m: Model; fx: Effect[] };
@@ -479,4 +479,54 @@ test("a mark goes in at the caret, splitting the text, and the caret follows it"
   ]);
   assert.deepEqual(a.m.composer.segments, [{ text: "a castle" }, { mark: "k-s-0" }, { text: " and a road" }]);
   assert.deepEqual(a.m.composer.caret, { index: 2, offset: 1 });
+});
+
+function withHistory(): Model {
+  const m = plain();
+  const history = ["c3", "c2", "c1"].map((sha, i) => ({ sha, at: `2026-12-11T1${4 - i}:00:00Z`, subject: `commit ${sha}` }));
+  return { ...m, work: { ...m.work!, history } };
+}
+const key = (k: string): Msg => ({ type: "key", key: k, meta: false, shift: false });
+const atReply = (fx: Effect[], sketch: unknown = { version: "old0old0old0" }) => {
+  const req = http(fx).find((e) => e.path.startsWith("/api/at/"))!;
+  return { type: "reply", id: req.id, ok: true, data: { paint: { layers: {}, labels: [] }, entries: [], sketch } } satisfies Msg;
+};
+
+test("history: ← from now steps to the newest commit and asks for it; ← and → step; → at the newest stays in history", () => {
+  const a = fold(withHistory(), [key("ArrowLeft")]);
+  assert.equal(a.m.past!.sha, "c3");
+  assert.deepEqual(http(a.fx).map((e) => e.path), ["/api/at/c3"]);
+  const b = fold(a.m, [atReply(a.fx), key("ArrowLeft"), key("ArrowLeft"), key("ArrowLeft")]);
+  assert.equal(b.m.past!.sha, "c1"); // the oldest stops there
+  // The drawing from before stays shown while the next commit's loads.
+  assert.deepEqual(b.m.past!.sketch, { version: "old0old0old0" });
+  const c = fold(b.m, [key("ArrowRight"), key("ArrowRight"), key("ArrowRight")]);
+  assert.equal(c.m.past!.sha, "c3");
+  assert.notEqual(c.m.past, null); // back to now is its own act
+  assert.equal(fold(c.m, [key("Escape")]).m.past, null);
+  assert.equal(fold(c.m, [{ type: "historyAt", sha: null }]).m.past, null);
+});
+
+test("history: the scrub controls fade after the last step, and a move or a key brings them back", () => {
+  const a = fold(withHistory(), [{ type: "historyStep", delta: 1 }]);
+  const fades = a.fx.filter((e): e is Extract<Effect, { type: "later" }> => e.type === "later");
+  assert.deepEqual(fades.map((e) => e.ms), [HISTORY_FADE_MS]);
+  const b = fold(a.m, [{ type: "historyStep", delta: 1 }]);
+  // The first pause's timer is stale now: only the latest fades them.
+  assert.equal(fold(b.m, [fades[0]!.msg]).m.past!.awake, true);
+  const latest = b.fx.filter((e): e is Extract<Effect, { type: "later" }> => e.type === "later").at(-1)!;
+  const faded = fold(b.m, [latest.msg]).m;
+  assert.equal(faded.past!.awake, false);
+  assert.equal(fold(faded, [ptr("move", 5, 5, 0)]).m.past!.awake, true);
+  assert.equal(fold(faded, [key("Shift")]).m.past!.awake, true);
+});
+
+test("history: a late answer for a commit stepped past is dropped; the canvas does not paint or mark", () => {
+  const a = fold(withHistory(), [{ type: "historyStep", delta: 1 }]);
+  const b = fold(a.m, [{ type: "historyStep", delta: 1 }, atReply(a.fx, { version: "c3c3c3c3c3c3" })]);
+  assert.equal(b.m.past!.sha, "c2");
+  assert.equal(b.m.past!.sketch, undefined);
+  const c = fold(b.m, [ptr("down", 10, 10, 0), ptr("move", 50, 50, 10), ptr("up", 50, 50, 20)]);
+  assert.deepEqual(c.m.paint, b.m.paint);
+  assert.deepEqual(c.m.composer.marks, []);
 });

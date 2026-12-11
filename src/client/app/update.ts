@@ -5,7 +5,7 @@
 import type { Mark, Shape, Vec2 } from "../../shared/journal.js";
 import { CHAT_THREAD } from "../../shared/journal.js";
 import { KINDS } from "../../shared/kinds.js";
-import type { TranscribeResult, WorkSnapshot } from "../../shared/protocol.js";
+import type { SketchState, TranscribeResult, WorkSnapshot } from "../../shared/protocol.js";
 import type { Paint, Stroke } from "../../shared/work.js";
 import { interleave, spreadWords } from "../../shared/voice.js";
 import type { Composer, Effect, MarkShape, Model, Msg, Recording, Segment } from "./model.js";
@@ -137,6 +137,8 @@ export function update(m: Model, msg: Msg): Result {
       const p: Vec2 = [(msg.x - m.view.x) / m.view.scale, (msg.y - m.view.y) / m.view.scale];
       const screen: Vec2 = [msg.x, msg.y];
       if (msg.phase === "leave") return [{ ...m, hover: null }, []];
+      // In history the canvas is for looking: a move brings the scrub controls back.
+      if (m.past !== null) return msg.phase === "move" && !m.past.awake ? wakePast(m) : [m, []];
       if (msg.phase === "down") {
         if (m.past !== null) return [m, []];
         const pan = m.tool.mode === "pan" || msg.button === 1;
@@ -342,11 +344,17 @@ export function update(m: Model, msg: Msg): Result {
     case "labelDelete":
       return setPaint({ ...m, labelDraft: null }, { ...m.paint, labels: m.paint.labels.filter((l) => l.id !== msg.id) }, m.paintChangedAt ?? 0);
 
-    case "historyAt": {
-      if (msg.sha === null) return [{ ...m, past: null }, []];
-      const [id, m2] = fresh(m, "req");
-      return [{ ...m2, pending: { ...m2.pending, [id]: "at" }, past: { sha: msg.sha, paint: null, entries: [] } }, [{ type: "http", id, method: "GET", path: `/api/at/${msg.sha}` }]];
+    case "historyAt":
+      return msg.sha === null ? [{ ...m, past: null }, []] : goToPast(m, msg.sha);
+    case "historyStep": {
+      const list = m.work?.history ?? [];
+      const at = m.past === null ? -1 : list.findIndex((c) => c.sha === m.past!.sha);
+      const next = list[Math.min(list.length - 1, Math.max(0, at + msg.delta))];
+      if (next === undefined || (m.past !== null && next.sha === m.past.sha)) return m.past === null ? [m, []] : wakePast(m);
+      return goToPast(m, next.sha);
     }
+    case "historyIdle":
+      return m.past === null || m.past.wake !== msg.wake ? [m, []] : [{ ...m, past: { ...m.past, awake: false } }, []];
 
     case "key": {
       if (msg.key === "Escape") {
@@ -355,6 +363,9 @@ export function update(m: Model, msg: Msg): Result {
         if (m.past !== null) return [{ ...m, past: null }, []];
         return [m, []];
       }
+      if (msg.key === "ArrowLeft") return update(m, { type: "historyStep", delta: 1 });
+      if (msg.key === "ArrowRight" && m.past !== null) return update(m, { type: "historyStep", delta: -1 });
+      if (m.past !== null) return wakePast(m);
       if (msg.meta && msg.key.toLowerCase() === "z") return update(m, { type: msg.shift ? "redo" : "undo" });
       return [m, []];
     }
@@ -395,8 +406,10 @@ export function update(m: Model, msg: Msg): Result {
         case "transcribe":
           return [transcribed(base, msg.data as TranscribeResult), [{ type: "focusComposer" }]];
         case "at": {
-          const d = msg.data as { paint: Paint | null; entries: WorkSnapshot["entries"] };
-          return base.past === null ? [base, []] : [{ ...base, past: { ...base.past, paint: d.paint, entries: d.entries } }, []];
+          const d = msg.data as { sha?: string; paint: Paint | null; entries: WorkSnapshot["entries"]; sketch: SketchState | null };
+          // A late answer for a commit stepped past is dropped.
+          if (base.past === null || base.past.sha !== base.pastRequests[msg.id]) return [{ ...base, pastRequests: dropKey(base.pastRequests, msg.id) }, []];
+          return [{ ...base, pastRequests: dropKey(base.pastRequests, msg.id), past: { ...base.past, paint: d.paint, entries: d.entries, sketch: d.sketch } }, []];
         }
         default:
           return [base, []];
@@ -405,6 +418,30 @@ export function update(m: Model, msg: Msg): Result {
     case "toast":
       return [{ ...m, toast: msg.text }, msg.text === null ? [] : [{ type: "later", ms: 5000, msg: { type: "toast", text: null } }]];
   }
+}
+
+/** How long the scrub controls stay after the last step, move or key. */
+export const HISTORY_FADE_MS = 2500;
+
+function wakePast(m: Model): Result {
+  if (m.past === null) return [m, []];
+  const wake = m.past.wake + 1;
+  return [{ ...m, past: { ...m.past, awake: true, wake } }, [{ type: "later", ms: HISTORY_FADE_MS, msg: { type: "historyIdle", wake } }]];
+}
+
+/** Look at the work as of `sha`; what was shown stays until the commit's paint, conversation and drawing arrive. */
+function goToPast(m: Model, sha: string): Result {
+  const [id, m2] = fresh(m, "req");
+  const prev = m2.past;
+  const past = { sha, paint: prev?.paint ?? null, entries: prev?.entries ?? [], ...(prev?.sketch === undefined ? {} : { sketch: prev.sketch }), awake: true, wake: prev?.wake ?? 0 };
+  const [woken, fx] = wakePast({ ...m2, labelDraft: null, gesture: null, pending: { ...m2.pending, [id]: "at" }, pastRequests: { ...m2.pastRequests, [id]: sha }, past });
+  return [woken, [{ type: "http", id, method: "GET", path: `/api/at/${sha}` }, ...fx]];
+}
+
+function dropKey<T>(r: Record<string, T>, key: string): Record<string, T> {
+  const out = { ...r };
+  delete out[key];
+  return out;
 }
 
 function savePaintSoon(m: Model): Result {

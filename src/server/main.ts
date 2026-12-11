@@ -7,7 +7,7 @@
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
-import { existsSync, readFileSync, statSync, watch, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
 import type { FSWatcher } from "node:fs";
 import { extname, join, normalize, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -34,6 +34,7 @@ import {
   readPaint,
   writePaint,
   fileAt,
+  codeAt,
 } from "../node/work.js";
 import { kindOf } from "../shared/kinds.js";
 import type { Logger } from "./log.js";
@@ -180,6 +181,34 @@ export async function serve(opts: ServeOptions): Promise<Served> {
   };
   await rebuildSketch();
 
+  // The drawing as of a commit, for history: the commit's code written out and
+  // bundled like the live sketch, kept by content hash with it. A commit never
+  // changes, so each is built once.
+  const sketchesAt = new Map<string, Promise<SketchState | null>>();
+  const sketchAt = (sha: string): Promise<SketchState | null> => {
+    let p = sketchesAt.get(sha);
+    if (p === undefined) {
+      p = (async () => {
+        const into = localDir(dir, join("at", sha));
+        const files = codeAt(dir, sha, into);
+        if (!files.includes(SKETCH_FILE)) return null;
+        const started = Date.now();
+        const result = await buildSketch(join(into, SKETCH_FILE));
+        rmSync(into, { recursive: true, force: true });
+        if (!result.ok) {
+          log.warn("sketch.at-failed", { sha, error: result.error });
+          return { version: "", error: result.error };
+        }
+        const version = createHash("sha256").update(result.code).digest("hex").slice(0, 12);
+        writeFileSync(join(sketchDir, `${version}.js`), result.code);
+        log.info("sketch.at", { sha: sha.slice(0, 7), version, ms: Date.now() - started });
+        return { version };
+      })();
+      sketchesAt.set(sha, p);
+    }
+    return p;
+  };
+
   // --- the agent -----------------------------------------------------------
   let agentStatus: AgentStatus = { adapter: opts.agent, running: false };
   const agent = makeAgent(opts.agent, {
@@ -284,7 +313,7 @@ export async function serve(opts: ServeOptions): Promise<Served> {
       const sha = path.slice("/api/at/".length);
       if (!/^[0-9a-f]{4,40}$/.test(sha)) throw new HttpError(400, "not a commit");
       const paint = fileAt(dir, sha, "paint/paint.json");
-      return send(res, 200, { paint: paint === null ? null : JSON.parse(paint), entries: journalAt(dir, sha) });
+      return send(res, 200, { paint: paint === null ? null : JSON.parse(paint), entries: journalAt(dir, sha), sketch: await sketchAt(sha) });
     }
     if (method === "GET" && path.startsWith("/assets/")) {
       const file = normalize(join(dir, decodeURIComponent(path)));

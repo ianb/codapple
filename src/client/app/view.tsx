@@ -8,7 +8,8 @@ import { CHAT_THREAD, markNumbers, threads as foldThreads } from "../../shared/j
 import type { LayerDef } from "../../shared/kinds.js";
 import type { Paint, Stroke } from "../../shared/work.js";
 import type { Dispatch } from "../tea.js";
-import type { Model, Msg, Segment, Tool } from "./model.js";
+import type { Model, Msg, Past, Segment, Tool } from "./model.js";
+import type { Commit } from "../../shared/protocol.js";
 import { SketchHost } from "./sketch-host.js";
 
 type D = Dispatch<Msg>;
@@ -160,13 +161,16 @@ function Stage({ m, d, paint, shownMarks }: { m: Model; d: D; paint: Paint; show
   const tool = m.tool;
   const brush = tool.mode === "paint" ? (m.sizes[tool.layer] ?? kind.layers.find((l) => l.id === tool.layer)?.size ?? 20) : 0;
   const scale = m.view.scale;
-  const guides = !m.layersShown.render ? 1 : tool.mode === "paint" || tool.mode === "label" ? m.layersShown.paint : 0;
+  // In history, the drawing as of that commit (now's stays up until it loads); "" when that commit had none.
+  const past = m.past;
+  const shownSketch = past === null || past.sketch === undefined ? m.work!.sketch.version : past.sketch === null ? "" : past.sketch.version;
+  const guides = !m.layersShown.render ? 1 : past !== null ? 0 : tool.mode === "paint" || tool.mode === "label" ? m.layersShown.paint : 0;
   const cursor = tool.mode === "pan" || g?.kind === "pan" ? "grab" : tool.mode === "label" ? "text" : "crosshair";
   return (
-    <div class="stage" ref={ref} style={{ cursor }} onPointerDown={pointer("down")} onPointerMove={pointer("move")} onPointerUp={pointer("up")} onPointerLeave={() => d({ type: "pointer", phase: "leave", x: 0, y: 0, t: now() })}>
+    <div class={`stage ${past !== null ? "past" : ""}`} ref={ref} style={{ cursor: past !== null ? "default" : cursor }} onPointerDown={pointer("down")} onPointerMove={pointer("move")} onPointerUp={pointer("up")} onPointerLeave={() => d({ type: "pointer", phase: "leave", x: 0, y: 0, t: now() })}>
       <div class="sheet" style={{ width: `${info.width}px`, height: `${info.height}px`, transform: `translate(${m.view.x}px, ${m.view.y}px) scale(${scale})` }}>
         <div class="base" style={{ background: kind.base.color }} />
-        {m.layersShown.render && <SketchHost version={m.work!.sketch.version} width={info.width} height={info.height} d={d} />}
+        {m.layersShown.render && shownSketch !== "" && <SketchHost version={shownSketch} width={info.width} height={info.height} d={d} />}
         <svg class="overlay" width={info.width} height={info.height} viewBox={`0 0 ${info.width} ${info.height}`}>
           {/* Over the drawing, the person's paint and labels are guides for painting: shown while a paint or label tool is in hand, out of the way otherwise. */}
           <g class="paint" opacity={guides}>
@@ -207,7 +211,8 @@ function Stage({ m, d, paint, shownMarks }: { m: Model; d: D; paint: Paint; show
           />
         )}
       </div>
-      {m.work!.sketch.error !== undefined && (
+      {past !== null && <Scrubber m={m} past={past} d={d} />}
+      {past === null && m.work!.sketch.error !== undefined && (
         <details class="sketch-error">
           <summary>the agent's latest edit does not build; showing the last good drawing</summary>
           {m.work!.sketch.error}
@@ -538,6 +543,45 @@ function Conversation({ m, d, entries }: { m: Model; d: D; entries: readonly Ent
 
 // --- top bar and history ----------------------------------------------------------
 
+function pastCommit(m: Model): Commit | undefined {
+  return m.past === null ? undefined : m.work?.history.find((c) => c.sha === m.past!.sha);
+}
+
+function when(iso: string): string {
+  const t = new Date(iso);
+  return `${t.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ${t.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
+}
+
+/** Over the picture in history: step and scrub through commits. It fades after a pause; a move or key brings it back. */
+function Scrubber({ m, past, d }: { m: Model; past: Past; d: D }): JSX.Element {
+  const list = m.work!.history;
+  const at = list.findIndex((c) => c.sha === past.sha);
+  const c = list[at];
+  // The slider runs oldest (left) to newest (right); the list is newest first.
+  const pos = list.length - 1 - at;
+  return (
+    <div class={`scrubber ${past.awake ? "" : "faded"}`} onPointerDown={(e) => e.stopPropagation()}>
+      <button title="Older (←)" disabled={at >= list.length - 1} onClick={() => d({ type: "historyStep", delta: 1 })}>
+        ◀
+      </button>
+      <input type="range" min={0} max={Math.max(0, list.length - 1)} value={pos} onInput={(e) => d({ type: "historyAt", sha: list[list.length - 1 - Number(e.currentTarget.value)]!.sha })} />
+      <button title="Newer (→)" disabled={at <= 0} onClick={() => d({ type: "historyStep", delta: -1 })}>
+        ▶
+      </button>
+      <span class="commit">
+        <span class="n">
+          {pos + 1} of {list.length}
+        </span>
+        {c !== undefined && <span class="at">{when(c.at)}</span>}
+        <span class="subject">{c?.subject ?? past.sha.slice(0, 7)}</span>
+        {past.sketch === undefined && <span class="note">loading the drawing…</span>}
+        {past.sketch === null && <span class="note">no drawing yet at this point</span>}
+        {past.sketch?.error !== undefined && <span class="note">the drawing at this point did not build</span>}
+      </span>
+    </div>
+  );
+}
+
 function TopBar({ m, d }: { m: Model; d: D }): JSX.Element {
   const w = m.work!;
   const saving = m.saving ? "saving…" : m.paintChangedAt !== null ? "unsaved" : "saved";
@@ -545,20 +589,22 @@ function TopBar({ m, d }: { m: Model; d: D }): JSX.Element {
     <div class="topbar">
       <span class="title">{w.info.title}</span>
       <span class="kind">{m.kind?.title}</span>
-      <span class={`conn ${m.connection}`}>{m.connection}</span>
+      {/* The page's link to the server: said only when it is down (it reconnects by itself). */}
+      {m.connection !== "live" && <span class={`conn ${m.connection}`} title="The page lost its link to the codapple server (often a restart); it reconnects by itself">{m.connection === "lost" ? "reconnecting…" : "connecting…"}</span>}
       <span class="saved">{saving}</span>
-      <label class="history">
-        history
-        <select value={m.past?.sha ?? ""} onChange={(e) => d({ type: "historyAt", sha: e.currentTarget.value === "" ? null : e.currentTarget.value })}>
-          <option value="">now</option>
-          {w.history.map((c) => (
-            <option key={c.sha} value={c.sha}>
-              {c.sha.slice(0, 7)} {c.subject.slice(0, 60)}
-            </option>
-          ))}
-        </select>
-      </label>
-      {m.past !== null && <span class="past-note">looking at {m.past.sha.slice(0, 7)}: paint and conversation as they were (the drawing shows now). Esc returns.</span>}
+      {m.past === null ? (
+        <button class="history-enter" title="Step back through the work's history (←)" onClick={() => d({ type: "historyStep", delta: 1 })}>
+          ⟲ history
+        </button>
+      ) : (
+        <span class="history-state">
+          <span class="badge">history</span>
+          <span class="when">{pastCommit(m)?.subject ?? m.past.sha.slice(0, 7)}</span>
+          <button class="back-to-now" title="Back to now (Esc)" onClick={() => d({ type: "historyAt", sha: null })}>
+            Back to now
+          </button>
+        </span>
+      )}
       {m.toast !== null && (
         <span class="toast" onClick={() => d({ type: "toast", text: null })}>
           {m.toast}
@@ -584,14 +630,17 @@ export function view(m: Model, d: D): JSX.Element {
     for (const k of msg.marks) shown.push({ mark: k, n: threadNumbers.get(k.id) ?? 0, color: msg.by === "agent" ? AGENT_MARK_COLOR : MARK_COLOR });
   }
   return (
-    <div class="app" tabIndex={-1} onKeyDown={(e) => {
+    <div class={`app ${m.past !== null ? "in-past" : ""}`} tabIndex={-1} onKeyDown={(e) => {
       const target = e.target as HTMLElement;
       if (target.isContentEditable || target.tagName === "INPUT" || target.tagName === "SELECT") return;
       d({ type: "key", key: e.key, meta: e.metaKey || e.ctrlKey, shift: e.shiftKey });
     }}>
       <TopBar m={m} d={d} />
       <div class="main">
-        <Toolbar m={m} d={d} />
+        {/* In history the tools rest: what they would change is now, not then. */}
+        <div class={m.past !== null ? "resting" : "toolbar-wrap"}>
+          <Toolbar m={m} d={d} />
+        </div>
         <Stage m={m} d={d} paint={paint} shownMarks={shown} />
         <Conversation m={m} d={d} entries={entries} />
       </div>

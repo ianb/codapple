@@ -112,6 +112,23 @@ export function history(dir: string, limit = 200): Commit[] {
 }
 
 /** A file's text as of a commit. */
+/**
+ * The work's code as of a commit, written into `into`: its TypeScript, script
+ * and JSON files (not assets, nor the journal), so the sketch it had can be
+ * built again. Returns the files written.
+ */
+export function codeAt(dir: string, commit: string, into: string): string[] {
+  const files = git(dir, ["ls-tree", "-r", "--name-only", commit])
+    .split("\n")
+    .filter((f) => /\.(ts|tsx|js|mjs|json)$/.test(f) && !f.startsWith("assets/") && !f.startsWith(".codapple/"));
+  for (const f of files) {
+    const out = join(into, f);
+    mkdirSync(dirname(out), { recursive: true });
+    writeFileSync(out, execFileSync("git", ["show", `${commit}:${f}`], { cwd: dir, maxBuffer: 64 * 1024 * 1024 }));
+  }
+  return files;
+}
+
 export function fileAt(dir: string, commit: string, path: string): string | null {
   try {
     return git(dir, ["show", `${commit}:${path}`]);
