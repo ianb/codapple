@@ -3,6 +3,7 @@
 // come from the session and a counter), so a page's log replays to the same
 // state in Node and in a browser.
 import type { Mark, Shape, Vec2 } from "../../shared/journal.js";
+import { CHAT_THREAD } from "../../shared/journal.js";
 import { KINDS } from "../../shared/kinds.js";
 import type { TranscribeResult, WorkSnapshot } from "../../shared/protocol.js";
 import type { Paint, Stroke } from "../../shared/work.js";
@@ -217,7 +218,7 @@ export function update(m: Model, msg: Msg): Result {
     }
     case "composeRemoveMark": {
       const segments = m.composer.segments.filter((s) => !("mark" in s) || s.mark !== msg.mark);
-      return [{ ...m, composer: { ...m.composer, segments: mergeText(segments), marks: m.composer.marks.filter((k) => k.id !== msg.mark) } }, []];
+      return [{ ...m, composer: { ...m.composer, segments: mergeText(segments), marks: m.composer.marks.filter((k) => k.id !== msg.mark), gen: m.composer.gen + 1 } }, []];
     }
     case "composeThread":
       return [{ ...m, composer: { ...m.composer, thread: msg.thread }, focus: msg.thread ?? m.focus }, []];
@@ -231,12 +232,17 @@ export function update(m: Model, msg: Msg): Result {
       const [id, m2] = fresh(m1, "req");
       const body = { ...(c.thread === null ? {} : { thread: c.thread }), parts, marks: c.marks, ...(c.speech === null ? {} : { speech: c.speech }) };
       return [
-        { ...m2, composer: { ...EMPTY_COMPOSER, thread: c.thread }, pending: { ...m2.pending, [id]: "message" } },
+        { ...m2, composer: { ...EMPTY_COMPOSER, thread: c.thread, gen: c.gen + 1 }, pending: { ...m2.pending, [id]: "message" } },
         [...saveFx, { type: "http", id, method: "POST", path: "/api/message", body }],
       ];
     }
     case "focus":
       return [{ ...m, focus: msg.thread, composer: { ...m.composer, thread: msg.thread } }, []];
+    case "panel": {
+      // The chat tab writes into the chat thread; back on threads, the composer follows the focused thread.
+      const thread = msg.panel === "chat" ? CHAT_THREAD : m.focus === CHAT_THREAD ? null : m.focus;
+      return [{ ...m, panel: msg.panel, focus: msg.panel === "chat" ? CHAT_THREAD : thread, composer: { ...m.composer, thread } }, []];
+    }
     case "accept": {
       const [id, m2] = fresh(m, "req");
       return [{ ...m2, pending: { ...m2.pending, [id]: "accept" } }, [{ type: "http", id, method: "POST", path: "/api/action", body: { thread: msg.thread, action: "accept" } }]];
@@ -361,7 +367,7 @@ function voiceComposer(c: Composer, words: ReturnType<typeof spreadWords>, speec
   const lead: Segment[] = before.length > 0 ? [...before, { text: " " }] : [];
   // Marks from the recording lose their time once placed, so a later recording times only its own.
   const marks = c.marks.map((k) => (k.t === undefined ? k : { id: k.id, shape: k.shape }));
-  return { ...c, recording: null, segments: mergeText([...lead, ...spoken, { text: " " }]), marks, speech };
+  return { ...c, recording: null, segments: mergeText([...lead, ...spoken, { text: " " }]), marks, speech, gen: c.gen + 1 };
 }
 
 function transcribed(m: Model, r: TranscribeResult): Model {

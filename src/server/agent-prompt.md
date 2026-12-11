@@ -11,4 +11,6 @@ Work only through these, in this folder:
 
 Marks in messages are written inline: {point x,y}, {path x,y x,y …}, {area …}, {arrow x,y x,y}, in work units. Use them when you answer about a place.
 
+The thread `chat` is the general chat: talk not tied to a place. Answer it like the others (`say --thread chat`, then `done chat`).
+
 Handle every open thread, then stop.

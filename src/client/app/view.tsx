@@ -4,7 +4,7 @@
 import type { JSX } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import type { Entry, Mark, MessageEntry, Part, Shape, Thread, Vec2 } from "../../shared/journal.js";
-import { threads as foldThreads } from "../../shared/journal.js";
+import { CHAT_THREAD, threads as foldThreads } from "../../shared/journal.js";
 import type { LayerDef } from "../../shared/kinds.js";
 import type { Paint, Stroke } from "../../shared/work.js";
 import type { Dispatch } from "../tea.js";
@@ -351,8 +351,8 @@ function Composer({ m, d }: { m: Model; d: D }): JSX.Element {
   return (
     <div class="composer">
       <div class="to">
-        {c.thread === null ? "new thread" : <>reply in {m.work !== null ? (foldThreads(m.work.entries).get(c.thread)?.title.slice(0, 40) ?? c.thread) : c.thread}</>}
-        {c.thread !== null && (
+        {c.thread === null ? "new thread" : c.thread === CHAT_THREAD ? "chat" : <>reply in {m.work !== null ? (foldThreads(m.work.entries).get(c.thread)?.title.slice(0, 40) ?? c.thread) : c.thread}</>}
+        {c.thread !== null && c.thread !== CHAT_THREAD && (
           <button class="link" onClick={() => d({ type: "composeThread", thread: null })}>
             start new instead
           </button>
@@ -362,7 +362,7 @@ function Composer({ m, d }: { m: Model; d: D }): JSX.Element {
         {c.segments.map((s: Segment, i) =>
           "text" in s ? (
             <span
-              key={i}
+              key={`${c.gen}-${i}`}
               class="seg-text"
               data-segment={i}
               contentEditable
@@ -379,7 +379,7 @@ function Composer({ m, d }: { m: Model; d: D }): JSX.Element {
               }}
             />
           ) : (
-            <span key={i} class="chip lit" data-chip={s.mark}>
+            <span key={`${c.gen}-${i}`} class="chip lit" data-chip={s.mark}>
               {numbers.get(s.mark)} {c.marks.find((k) => k.id === s.mark)?.shape.kind}
               <button class="x" title="remove" onClick={() => d({ type: "composeRemoveMark", mark: s.mark })}>
                 ×
@@ -418,13 +418,30 @@ function Composer({ m, d }: { m: Model; d: D }): JSX.Element {
   );
 }
 
+function ChatView({ t, d }: { t: Thread | undefined; d: D }): JSX.Element {
+  if (t === undefined) return <div class="empty">Talk with the agent about anything: the whole picture, the style, what to try next. Marks work here too.</div>;
+  const items = [
+    ...t.messages.map((m) => ({ at: m.at, el: <MessageView key={m.id} msg={m} focus={true} d={d} /> })),
+    ...t.states.filter((s) => s.note !== undefined).map((s) => ({ at: s.at, el: <div key={`${s.at}-${s.action}`} class="state-note">{s.by === "agent" ? "agent" : "you"} · {s.action}: {s.note}</div> })),
+  ].sort((a, b) => a.at.localeCompare(b.at));
+  return (
+    <section class={`chat state-${t.state}`} data-thread={t.id}>
+      {items.map((i) => i.el)}
+      {t.state !== "resolved" && <div class="chat-state"><span class={`badge ${t.state}`}>{STATE_LABEL[t.state]}</span></div>}
+    </section>
+  );
+}
+
 function Conversation({ m, d, entries }: { m: Model; d: D; entries: readonly Entry[] }): JSX.Element {
-  const all = [...foldThreads(entries).values()].sort((a, b) => b.updated.localeCompare(a.updated));
+  const folded = foldThreads(entries);
+  const all = [...folded.values()].filter((t) => t.id !== CHAT_THREAD).sort((a, b) => b.updated.localeCompare(a.updated));
+  const chat = folded.get(CHAT_THREAD);
   // The agent's latest progress line, while it is newer than any state change (a done clears it).
   const lastProgress = [...entries].reverse().find((e) => e.type === "progress");
   const lastState = [...entries].reverse().find((e) => e.type === "state");
   const progress = lastProgress !== undefined && (lastState === undefined || lastProgress.at > lastState.at) ? lastProgress : undefined;
   const agent = m.work!.agent;
+  const waiting = (ts: Thread[]): number => ts.filter((t) => t.state === "question" || t.state === "done").length;
   return (
     <div class="conversation">
       <div class="agent-line">
@@ -432,11 +449,25 @@ function Conversation({ m, d, entries }: { m: Model; d: D; entries: readonly Ent
         {agent.detail !== undefined && <span class="detail"> · {agent.detail}</span>}
         {progress !== undefined && progress.type === "progress" && <div class="progress">{progress.text}</div>}
       </div>
+      <div class="tabs">
+        <button class={m.panel === "threads" ? "on" : ""} onClick={() => d({ type: "panel", panel: "threads" })}>
+          Threads {waiting(all) > 0 && <span class="count">{waiting(all)}</span>}
+        </button>
+        <button class={m.panel === "chat" ? "on" : ""} onClick={() => d({ type: "panel", panel: "chat" })}>
+          Chat {chat !== undefined && waiting([chat]) > 0 && <span class="count">{waiting([chat])}</span>}
+        </button>
+      </div>
       <div class="threads">
-        {all.length === 0 && <div class="empty">Say what you want to make. Paint rough shapes, then talk or type, pointing as you go.</div>}
-        {all.map((t) => (
-          <ThreadView key={t.id} t={t} focused={m.focus === t.id} d={d} />
-        ))}
+        {m.panel === "chat" ? (
+          <ChatView t={chat} d={d} />
+        ) : (
+          <>
+            {all.length === 0 && <div class="empty">Say what you want to make. Paint rough shapes, then talk or type, pointing as you go.</div>}
+            {all.map((t) => (
+              <ThreadView key={t.id} t={t} focused={m.focus === t.id} d={d} />
+            ))}
+          </>
+        )}
       </div>
       {m.past === null && <Composer m={m} d={d} />}
     </div>

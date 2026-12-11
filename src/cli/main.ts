@@ -10,7 +10,7 @@ import { createRequire } from "node:module";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import type { Action, MessageEntry, Thread, Who } from "../shared/journal.js";
-import { JournalError, openThreads, replyAction, transition } from "../shared/journal.js";
+import { CHAT_THREAD, JournalError, openThreads, replyAction, transition } from "../shared/journal.js";
 import { MarkupError, formatMessage, parseMarkup } from "../shared/markup.js";
 import { KINDS, kindOf } from "../shared/kinds.js";
 import {
@@ -35,6 +35,7 @@ export const USAGE = `usage: codapple <command> [args] [options]
 
 Messages are text with marks inline: "a castle {point 300,200} with a road {path 300,200 420,260}".
 Marks: {point x,y} {path x,y x,y …} {area x,y x,y x,y …} {arrow x,y x,y}; a picture: {image assets/x.png}.
+The general chat is the thread "chat": answer it like any other (say --thread chat, then done chat).
 
 the agent's:
   wait [--timeout s]            block until a thread is open; print each open one as a JSON line, then exit
@@ -53,7 +54,7 @@ the agent's:
 
 the person's (the page does these):
   init <dir> [--kind map|picture] [--title t] [--intention text] [--size WxH]
-  tell <text>                   a new thread
+  tell <text> [--thread chat]   a new thread (or into the general chat)
   reply <thread> <text>         answers a question, or reopens a done one
   accept <thread>               done -> resolved
 
@@ -251,7 +252,7 @@ export async function main(argv: string[]): Promise<void> {
     return;
   }
   const dir = findWork(process.cwd());
-  if (v.thread !== undefined) findThread(dir, v.thread);
+  if (v.thread !== undefined && v.thread !== CHAT_THREAD) findThread(dir, v.thread);
   switch (command) {
     case "wait":
       return wait(dir, v.timeout === undefined ? undefined : Number(v.timeout));
@@ -318,7 +319,7 @@ export async function main(argv: string[]): Promise<void> {
       return;
     }
     case "tell": {
-      const m = message(dir, "person", newId("t"), need(args, 1, "text").join(" "));
+      const m = message(dir, "person", v.thread ?? newId("t"), need(args, 1, "text").join(" "));
       console.log(m.thread);
       return;
     }

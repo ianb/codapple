@@ -98,3 +98,12 @@ button { font: inherit; color: inherit; }
 /* dapple fits a figure to the viewport; here it must match the sheet exactly, so the paint overlay lines up. */
 .sketch-host .dapple-figure, .sketch-host .dapple-stage { width: 100% !important; margin: 0 !important; padding: 0 !important; }
 .sketch-host .dapple-canvas { width: 100% !important; height: 100% !important; }
+
+.tabs { display: flex; gap: 2px; padding: 6px 8px 0; border-bottom: 1px solid var(--line); }
+.tabs button { border: 1px solid transparent; border-bottom: none; background: none; padding: 5px 12px; border-radius: 6px 6px 0 0; cursor: pointer; color: var(--muted); }
+.tabs button.on { background: #fff; border-color: var(--line); color: var(--ink); margin-bottom: -1px; }
+.tabs .count { display: inline-block; min-width: 16px; padding: 0 4px; margin-left: 4px; border-radius: 8px; background: var(--accent); color: #fff; font-size: 11px; }
+.chat { display: flex; flex-direction: column; }
+.chat .message { max-width: 88%; padding: 6px 10px; border-radius: 10px; background: #fff; border: 1px solid var(--line); }
+.chat .message.by-person { align-self: flex-end; background: #fff7f0; }
+.chat-state { margin-top: 8px; align-self: center; }

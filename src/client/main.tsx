@@ -6,7 +6,7 @@ import "@ianb/dapple/browser/figure.css";
 import "./style.css";
 import type { ServerEvent } from "../shared/protocol.js";
 import type { Effect, Model, Msg } from "./app/model.js";
-import { initModel, persisted } from "./app/model.js";
+import { EMPTY_COMPOSER, initModel, persisted } from "./app/model.js";
 import { update } from "./app/update.js";
 import { view } from "./app/view.js";
 import { startApp } from "./tea.js";
@@ -30,7 +30,9 @@ function restored(model: Model): Model {
   const saved = sessionStorage.getItem(KEEP);
   if (saved === null) return model;
   try {
-    return { ...model, ...(JSON.parse(saved) as Partial<Model>) };
+    const kept = JSON.parse(saved) as Partial<Model>;
+    // Fields added since the state was saved take their defaults.
+    return { ...model, ...kept, composer: { ...EMPTY_COMPOSER, ...kept.composer } };
   } catch {
     return model;
   }

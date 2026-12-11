@@ -7,6 +7,9 @@
 // thread; a thread is the unit with a lifecycle (open, working, ...).
 
 export type Who = "person" | "agent";
+
+/** The general chat: one long-lived thread for talk that is not about a place. */
+export const CHAT_THREAD = "chat";
 export type Vec2 = [number, number];
 
 /** A pointing gesture in work coordinates. */

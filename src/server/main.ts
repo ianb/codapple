@@ -12,7 +12,7 @@ import { extname, join, normalize, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { randomBytes } from "node:crypto";
 import type { Entry, MessageEntry } from "../shared/journal.js";
-import { parseJournal, replyAction, threads, transition } from "../shared/journal.js";
+import { CHAT_THREAD, parseJournal, replyAction, threads, transition } from "../shared/journal.js";
 import type { AgentStatus, ClientLogRecord, PostAction, PostMessage, PostPaint, ServerEvent, SketchState, WorkSnapshot } from "../shared/protocol.js";
 import { paintSummary } from "../shared/work.js";
 import {
@@ -283,7 +283,7 @@ export async function serve(opts: ServeOptions): Promise<Served> {
     if (method === "POST" && path === "/api/message") {
       const post = await json<PostMessage>(req);
       const existing = post.thread === undefined ? undefined : threads(readJournal(dir)).get(post.thread);
-      const thread = existing?.id ?? newId("t");
+      const thread = existing?.id ?? (post.thread === CHAT_THREAD ? CHAT_THREAD : newId("t"));
       const entry = appendEntry(dir, {
         type: "message",
         id: newId("m"),

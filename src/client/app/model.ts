@@ -37,6 +37,8 @@ export type Composer = {
   recording: Recording | null;
   /** The live transcript the high-quality one replaced, kept with the message. */
   speech: { live: string; stt: string; audio?: string } | null;
+  /** Bumped when the composer is emptied or refilled, so the editable spans are made afresh (they keep their own DOM text while focused). */
+  gen: number;
 };
 
 /** A drag in progress on the canvas. */
@@ -73,6 +75,8 @@ export type Model = {
   fitted: boolean;
   layersShown: { paint: number; render: boolean };
   composer: Composer;
+  /** The side panel: the threads, or the general chat. */
+  panel: "threads" | "chat";
   /** The thread whose marks are shown on the canvas and whose messages the panel shows. */
   focus: string | null;
   /** A commit being looked at instead of now. */
@@ -104,6 +108,7 @@ export type Msg =
   | { type: "composeThread"; thread: string | null }
   | { type: "send" }
   | { type: "focus"; thread: string | null }
+  | { type: "panel"; panel: "threads" | "chat" }
   | { type: "accept"; thread: string }
   | { type: "voiceStart"; t: number }
   /** The recorder really started (getUserMedia takes a moment): the audio's time zero, which marks are timed from. */
@@ -134,7 +139,7 @@ export type Effect =
 
 export type Flags = { session: string };
 
-export const EMPTY_COMPOSER: Composer = { thread: null, segments: [{ text: "" }], marks: [], recording: null, speech: null };
+export const EMPTY_COMPOSER: Composer = { thread: null, segments: [{ text: "" }], marks: [], recording: null, speech: null, gen: 0 };
 
 export function initModel(flags: Flags): Model {
   return {
@@ -159,6 +164,7 @@ export function initModel(flags: Flags): Model {
     fitted: true,
     layersShown: { paint: 0.55, render: true },
     composer: EMPTY_COMPOSER,
+    panel: "threads",
     focus: null,
     past: null,
     labelDraft: null,
@@ -174,5 +180,5 @@ export function composerParts(c: Composer): Part[] {
 
 /** The parts of the model a page keeps across a reload (the work itself comes again from the server). */
 export function persisted(m: Model): Partial<Model> {
-  return { seq: m.seq, tool: m.tool, sizes: m.sizes, view: m.view, fitted: m.fitted, layersShown: m.layersShown, composer: { ...m.composer, recording: null }, focus: m.focus, paint: m.paint, paintChangedAt: m.paintChangedAt };
+  return { seq: m.seq, tool: m.tool, sizes: m.sizes, view: m.view, fitted: m.fitted, layersShown: m.layersShown, composer: { ...m.composer, recording: null }, focus: m.focus, panel: m.panel, paint: m.paint, paintChangedAt: m.paintChangedAt };
 }
