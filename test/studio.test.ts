@@ -112,3 +112,15 @@ test("resize: the size and the sketch's WORK line change together, in one commit
   assert.equal(history(dir)[0]!.subject, "resize to 1600×900 (was 1200×860)");
   assert.equal(execFileSync("git", ["status", "--porcelain"], { cwd: dir, encoding: "utf8" }), "");
 });
+
+test("the agent's model is chosen per folder, from the engine's list", async () => {
+  const { agentModels, readModel, writeModel } = await import("../src/server/agents.js");
+  const dir = mkdtempSync(join(tmpdir(), "model-"));
+  assert.deepEqual(agentModels("claude").map((m) => m.id), ["", "fable", "opus", "sonnet", "haiku"]);
+  assert.equal(agentModels("codex")[0]!.id, "");
+  assert.equal(readModel(dir, "claude"), "");
+  writeModel(dir, "claude", "sonnet");
+  assert.equal(readModel(dir, "claude"), "sonnet");
+  assert.equal(readModel(dir, "codex"), "");
+  assert.throws(() => writeModel(dir, "claude", "gpt-nope"), /no model/);
+});

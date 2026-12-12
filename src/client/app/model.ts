@@ -126,7 +126,7 @@ export type Past = {
   sketch?: SketchState | null;
 };
 
-export type PendingKind = "message" | "transcribe" | "accept" | "at";
+export type PendingKind = "message" | "transcribe" | "accept" | "at" | "model";
 
 export type Msg =
   | { type: "server"; event: ServerEvent }
@@ -147,6 +147,8 @@ export type Msg =
   | { type: "send" }
   | { type: "focus"; thread: string | null }
   | { type: "panel"; panel: "threads" | "chat" }
+  /** Choose the model this drawing's agent runs on ("" for the engine's default). */
+  | { type: "chooseModel"; model: string }
   | { type: "composeCaret"; index: number; offset: number }
   | { type: "sketchRun"; version: string; ok: boolean; error?: string }
   /** accept a done thread; close any thread the person no longer wants. */

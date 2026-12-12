@@ -6,6 +6,7 @@ import { render } from "preact";
 import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import "./studio.css";
+import { ModelMenu } from "./model-menu.js";
 import { CHAT_THREAD, plainText, threads } from "../shared/journal.js";
 import type { StudioState } from "../server/main.js";
 import type { StudioWork } from "../node/studio.js";
@@ -97,6 +98,7 @@ function Chat({ s }: { s: StudioState }): JSX.Element {
       <div class="chat-head">
         <span class={`dot ${busy ? "on" : ""}`} />
         studio agent · {s.agent.adapter}
+        <ModelMenu agent={s.agent} choose={(model) => void fetch("/api/studio/model", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model }) })} />
         <span class="doing">{busy ? (s.agent.detail ?? "working") : (s.agent.detail ?? "")}</span>
       </div>
       <div class="messages" ref={list}>

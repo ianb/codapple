@@ -14,6 +14,7 @@ import type { Model, Msg, Past, Segment, Tool } from "./model.js";
 import { composerParts } from "./model.js";
 import { sameMessage } from "./update.js";
 import type { Commit } from "../../shared/protocol.js";
+import { ModelMenu } from "../model-menu.js";
 import { SketchHost } from "./sketch-host.js";
 import { at } from "../base.js";
 
@@ -567,6 +568,7 @@ function Conversation({ m, d, entries }: { m: Model; d: D; entries: readonly Ent
     <div class="conversation">
       <div class="agent-line">
         <span class={`dot ${agent.running ? "busy" : ""}`} /> agent: {agent.adapter}
+        <ModelMenu agent={agent} choose={(model) => d({ type: "chooseModel", model })} />
         {agent.detail !== undefined && <span class="detail"> · {agent.detail}</span>}
         {progress !== undefined && progress.type === "progress" && <div class="progress">{progress.text}</div>}
       </div>

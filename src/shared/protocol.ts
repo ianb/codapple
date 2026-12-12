@@ -14,7 +14,9 @@ export type Commit = { sha: string; at: string; subject: string };
  */
 export type SketchState = { version: string; error?: string };
 
-export type AgentStatus = { adapter: string; running: boolean; detail?: string };
+/** A model the agent can run on; id "" is the engine's own default. */
+export type AgentModel = { id: string; label: string };
+export type AgentStatus = { adapter: string; running: boolean; detail?: string; model?: string; models?: AgentModel[] };
 
 /** Everything the page needs to draw a work. */
 export type WorkSnapshot = {

@@ -12,13 +12,15 @@
 //   server runs the commands that need the GPU or git for it.
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Entry, Thread } from "../shared/journal.js";
 import { authorLine, openThreads, plainText, threads } from "../shared/journal.js";
 import { appendEntry, localDir, readJournal, SKETCH_FILE, studioOf } from "../node/work.js";
 import type { Logger } from "./log.js";
+import type { AgentModel } from "../shared/protocol.js";
 
 export type AgentName = "external" | "mock" | "claude" | "codex";
 
@@ -192,8 +194,8 @@ export function activity(r: Record<string, unknown>): string | null {
 type AgentCli = {
   name: string;
   bin: string;
-  /** Its arguments; `studio` is the studio folder the work is in, if any (the agent may read it all). */
-  args: (prompt: string, session: string, studio: string | null) => string[];
+  /** Its arguments; `studio` is the studio folder the work is in, if any (the agent may read it all); `model` "" is its default. */
+  args: (prompt: string, session: string, studio: string | null, model: string) => string[];
   env?: () => Record<string, string>;
   read: (r: Record<string, unknown>) => { session?: string; doing?: string | null; keep?: boolean };
 };
@@ -212,7 +214,9 @@ function cliAgent(ctx: AgentContext, cli: AgentCli): AgentAdapter {
     const env = { ...process.env, PATH: `${shimDir(ctx.dir)}:${process.env["PATH"] ?? ""}`, ...(cli.env?.() ?? {}) };
     ctx.log.info(`agent.${cli.name}-start`, { resume: session !== "" });
     ctx.status({ running: true, detail: `${cli.name} is working` });
-    const proc = spawn(cli.bin, cli.args(prompt, session, studioOf(ctx.dir)), { cwd: ctx.dir, env, stdio: ["ignore", "pipe", "pipe"] });
+    const model = readModel(ctx.dir, cli.name);
+    if (model !== "") ctx.log.info(`agent.${cli.name}-model`, { model });
+    const proc = spawn(cli.bin, cli.args(prompt, session, studioOf(ctx.dir), model), { cwd: ctx.dir, env, stdio: ["ignore", "pipe", "pipe"] });
     child = proc;
     let buffer = "";
     proc.stdout?.on("data", (d: Buffer) => {
@@ -266,9 +270,10 @@ function cliAgent(ctx: AgentContext, cli: AgentCli): AgentAdapter {
 const CLAUDE: AgentCli = {
   name: "claude",
   bin: "claude",
-  args: (prompt, session, studio) => [
+  args: (prompt, session, studio, model) => [
     "-p",
     prompt,
+    ...(model === "" ? [] : ["--model", model]),
     "--output-format",
     "stream-json",
     "--verbose",
@@ -318,7 +323,10 @@ function codexCli(dir: string): AgentCli {
   return {
     name: "codex",
     bin: "codex",
-    args: (prompt, session) => (session === "" ? ["exec", ...sandbox, "-C", dir, prompt] : ["exec", "resume", ...sandbox, session, prompt]),
+    args: (prompt, session, _studio, model) => {
+      const opts = [...sandbox, ...(model === "" ? [] : ["-m", model])];
+      return session === "" ? ["exec", ...opts, "-C", dir, prompt] : ["exec", "resume", ...opts, session, prompt];
+    },
     env: () => {
       const info = JSON.parse(readFileSync(join(localDir(dir), "server.json"), "utf8")) as { url: string };
       return { CODAPPLE_SERVER: info.url.replace(/\/$/, "") };
@@ -328,6 +336,48 @@ function codexCli(dir: string): AgentCli {
       doing: codexActivity(r),
     }),
   };
+}
+
+// --- which model -------------------------------------------------------------
+
+/**
+ * The models an engine offers, for the page's menu: Claude's aliases, and
+ * the models Codex lists in its own cache. The first, id "", is the engine's
+ * default (its own configuration's choice).
+ */
+export function agentModels(engine: string): AgentModel[] {
+  if (engine === "claude") return [{ id: "", label: "default" }, ...["fable", "opus", "sonnet", "haiku"].map((id) => ({ id, label: id[0]!.toUpperCase() + id.slice(1) }))];
+  if (engine !== "codex") return [];
+  const home = join(homedir(), ".codex");
+  let fallback = "";
+  try {
+    fallback = /^model\s*=\s*"([^"]+)"/m.exec(readFileSync(join(home, "config.toml"), "utf8"))?.[1] ?? "";
+  } catch {
+    // no config: Codex's own default
+  }
+  let listed: AgentModel[] = [];
+  try {
+    const cache = JSON.parse(readFileSync(join(home, "models_cache.json"), "utf8")) as { models?: { slug: string; display_name?: string; visibility?: string }[] };
+    listed = (cache.models ?? []).filter((m) => m.visibility === "list").map((m) => ({ id: m.slug, label: m.display_name ?? m.slug }));
+  } catch {
+    // no cache yet: only the default
+  }
+  return [{ id: "", label: fallback === "" ? "default" : `default (${fallback})` }, ...listed];
+}
+
+const modelFile = (dir: string, engine: string): string => join(localDir(dir), `${engine}-model`);
+
+/** The model chosen for this folder's agent ("" for the engine's default). */
+export function readModel(dir: string, engine: string): string {
+  const f = modelFile(dir, engine);
+  return existsSync(f) ? readFileSync(f, "utf8").trim() : "";
+}
+
+/** Choose this folder's model; the agent's next run uses it (its session carries on). */
+export function writeModel(dir: string, engine: string, model: string): void {
+  if (!agentModels(engine).some((m) => m.id === model)) throw new Error(`no model "${model}" for ${engine}`);
+  mkdirSync(localDir(dir), { recursive: true });
+  writeFileSync(modelFile(dir, engine), model);
 }
 
 export function makeAgent(name: AgentName, ctx: AgentContext): AgentAdapter {

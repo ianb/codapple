@@ -297,6 +297,12 @@ export function update(m: Model, msg: Msg): Result {
       const thread = msg.panel === "chat" ? CHAT_THREAD : m.focus === CHAT_THREAD ? null : m.focus;
       return [{ ...m, panel: msg.panel, focus: msg.panel === "chat" ? CHAT_THREAD : thread, composer: { ...m.composer, thread } }, []];
     }
+    case "chooseModel": {
+      // Shown at once; the server's agent status confirms it.
+      const [id, m2] = fresh(m, "req");
+      const shown = withWork(m2, (w) => ({ ...w, agent: { ...w.agent, model: msg.model } }));
+      return [{ ...shown, pending: { ...shown.pending, [id]: "model" } }, [{ type: "http", id, method: "POST", path: "/api/agent/model", body: { model: msg.model } }]];
+    }
     case "accept": {
       const [id, m2] = fresh(m, "req");
       return [{ ...m2, pending: { ...m2.pending, [id]: "accept" } }, [{ type: "http", id, method: "POST", path: "/api/action", body: { thread: msg.thread, action: msg.action ?? "accept" } }]];

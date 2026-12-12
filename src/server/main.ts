@@ -41,7 +41,7 @@ import { makeLogger } from "./log.js";
 import { buildSketch, clientBundler } from "./bundle.js";
 import type { ClientBundle } from "./bundle.js";
 import type { AgentAdapter, AgentName } from "./agents.js";
-import { codapple, makeAgent, STUDIO_PROMPT } from "./agents.js";
+import { agentModels, codapple, makeAgent, readModel, STUDIO_PROMPT, writeModel } from "./agents.js";
 import { transcribe } from "./transcribe.js";
 
 export type ServeOptions = {
@@ -202,11 +202,12 @@ export async function serveStudio(opts: Omit<ServeOptions, "work"> & { studio: s
   // --- the studio agent and what the page sees -----------------------------------
   const pages = new Set<ServerResponse>();
   let agentStatus: AgentStatus = { adapter: opts.agent, running: false };
+  const withModel = (s: AgentStatus): AgentStatus => ({ ...s, model: readModel(dir, opts.agent), models: agentModels(opts.agent) });
   const state = (): StudioState => ({
     title: title(),
     works: listWorks(dir),
     entries: readJournal(dir),
-    agent: agentStatus,
+    agent: withModel(agentStatus),
     kinds: Object.values(KINDS).map((k) => ({ id: k.id, title: k.title, size: k.size, layers: k.layers.map((l) => ({ id: l.id, label: l.label, color: l.color })) })),
   });
   let shown = "";
@@ -255,6 +256,12 @@ export async function serveStudio(opts: Omit<ServeOptions, "work"> & { studio: s
         pages.delete(res);
       });
       return;
+    }
+    if (method === "POST" && path === "/api/studio/model") {
+      const { model } = JSON.parse((await body(req)).toString("utf8")) as { model: string };
+      writeModel(dir, opts.agent, model);
+      push();
+      return send(res, 200, withModel(agentStatus));
     }
     if (method === "POST" && path === "/api/studio/message") {
       const post = await json<{ text?: unknown }>(req);
@@ -457,12 +464,14 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
   };
 
   // --- the agent -----------------------------------------------------------
-  let agentStatus: AgentStatus = { adapter: opts.agent, running: false };
+  // The model is chosen per drawing (kept in its .codapple/); the page's menu lists the engine's.
+  const withModel = (s: { running: boolean; detail?: string }): AgentStatus => ({ adapter: opts.agent, ...s, model: readModel(dir, opts.agent), models: agentModels(opts.agent) });
+  let agentStatus: AgentStatus = withModel({ running: false });
   const agent = makeAgent(opts.agent, {
     dir,
     log,
     status: (s) => {
-      agentStatus = { adapter: opts.agent, ...s };
+      agentStatus = withModel(s);
       broadcast({ type: "agent", agent: agentStatus });
     },
     ...(opts.mock === undefined ? {} : { mock: opts.mock }),
@@ -634,6 +643,13 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
       const cwd = typeof req2.cwd === "string" && (req2.cwd === dir || req2.cwd.startsWith(`${dir}/`)) ? req2.cwd : dir;
       log.info("agent.cli", { args: args.slice(0, 2) });
       return send(res, 200, await codapple(cwd, args));
+    }
+    if (method === "POST" && path === "/api/agent/model") {
+      const { model } = JSON.parse((await body(req)).toString("utf8")) as { model: string };
+      writeModel(dir, opts.agent, model);
+      agentStatus = withModel({ running: agentStatus.running, ...(agentStatus.detail === undefined ? {} : { detail: agentStatus.detail }) });
+      broadcast({ type: "agent", agent: agentStatus });
+      return send(res, 200, agentStatus);
     }
     if (method === "POST" && path === "/api/agent/kick") {
       agent.kick(readJournal(dir));
