@@ -368,16 +368,6 @@ function Toolbar({ m, d }: { m: Model; d: D }): JSX.Element {
           </button>
         </div>
       </div>
-      <div class="group">
-        <div class="group-title">Show</div>
-        <label class="check">
-          <input type="checkbox" checked={m.layersShown.render} onChange={(e) => d({ type: "show", render: e.currentTarget.checked })} /> drawing
-        </label>
-        <label class="slider" title="How strongly your paint and labels show over the drawing while a paint or label tool is selected">
-          paint
-          <input type="range" min={0} max={100} value={Math.round(m.layersShown.paint * 100)} onInput={(e) => d({ type: "show", paint: Number(e.currentTarget.value) / 100 })} />
-        </label>
-      </div>
     </div>
   );
 }

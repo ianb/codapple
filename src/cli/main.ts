@@ -64,7 +64,7 @@ the person's (the page does these):
   close <thread>                resolve it from any state (sent by mistake, no longer wanted)
 
   log                           every thread, in short
-  serve [work] [--port n] [--agent external|mock|claude]   run the page (src/server)
+  serve [work] [--port n] [--agent external|mock|claude|codex]   run the page (src/server)
   dev <tool> …                  development tools: codapple dev help`;
 
 export class UsageError extends Error {
@@ -233,6 +233,17 @@ export async function main(argv: string[]): Promise<void> {
   if (command === "serve") {
     const { serveCommand } = await import("../server/main.js");
     return serveCommand(rest);
+  }
+  // In a sandbox that hides the GPU and keeps .git read-only (Codex's), the commands that
+  // render or commit are run by the codapple server, outside it, with the same arguments.
+  const server = process.env["CODAPPLE_SERVER"];
+  if (server !== undefined && server !== "" && (command === "render" || command === "done")) {
+    const res = await fetch(`${server}/api/cli`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ args: argv, cwd: process.cwd() }) });
+    const r = (await res.json()) as { code?: number; out?: string; error?: string };
+    if (r.out !== undefined && r.out !== "") (r.code === 0 ? console.log : console.error)(r.out);
+    if (r.error !== undefined) console.error(r.error);
+    process.exitCode = r.code ?? 1;
+    return;
   }
   const { values: v, positionals: args } = parseArgs({
     args: rest,

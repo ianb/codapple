@@ -333,7 +333,8 @@ export function update(m: Model, msg: Msg): Result {
     case "hoverMessage":
       return m.hoverMessage === msg.message ? [m, []] : [{ ...m, hoverMessage: msg.message }, []];
     case "toggleMarks":
-      return [{ ...m, markToggles: { ...m.markToggles, [msg.message]: msg.shown } }, []];
+      // Hiding ends this hover too, so the marks go at once; they come back on the next hover.
+      return [{ ...m, markToggles: { ...m.markToggles, [msg.message]: msg.shown }, hoverMessage: msg.shown ? m.hoverMessage : null }, []];
     case "hoverMark":
       return m.hoverMark === msg.mark ? [m, []] : [{ ...m, hoverMark: msg.mark }, []];
     case "labelText":

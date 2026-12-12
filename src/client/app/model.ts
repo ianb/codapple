@@ -228,5 +228,5 @@ export function composerParts(c: Composer): Part[] {
 
 /** The parts of the model a page keeps across a reload (the work itself comes again from the server). */
 export function persisted(m: Model): Partial<Model> {
-  return { seq: m.seq, tool: m.tool, sizes: m.sizes, view: m.view, fitted: m.fitted, layersShown: m.layersShown, composer: { ...m.composer, recording: null, marks: m.composer.marks.filter((k) => m.composer.segments.some((s) => "mark" in s && s.mark === k.id)) }, workId: m.workId, focus: m.focus, panel: m.panel, markToggles: m.markToggles };
+  return { seq: m.seq, tool: m.tool, sizes: m.sizes, view: m.view, fitted: m.fitted, composer: { ...m.composer, recording: null, marks: m.composer.marks.filter((k) => m.composer.segments.some((s) => "mark" in s && s.mark === k.id)) }, workId: m.workId, focus: m.focus, panel: m.panel, markToggles: m.markToggles };
 }

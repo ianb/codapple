@@ -37,7 +37,7 @@ import { makeLogger } from "./log.js";
 import { buildSketch, clientBundler } from "./bundle.js";
 import type { ClientBundle } from "./bundle.js";
 import type { AgentAdapter, AgentName } from "./agents.js";
-import { makeAgent } from "./agents.js";
+import { codapple, makeAgent } from "./agents.js";
 import { transcribe } from "./transcribe.js";
 
 export type ServeOptions = {
@@ -364,6 +364,15 @@ export async function serve(opts: ServeOptions): Promise<Served> {
     if (method === "GET" && path === "/api/dev/page") {
       const what = url.searchParams.get("what") === "log" ? "log" : "state";
       return send(res, 200, await askPage(what));
+    }
+    if (method === "POST" && path === "/api/cli") {
+      // For a sandboxed agent: the commands that need the GPU or git, run here. Only those two, as argv (no shell).
+      const req2 = JSON.parse((await body(req)).toString()) as { args?: unknown; cwd?: unknown };
+      const args = Array.isArray(req2.args) && req2.args.every((a) => typeof a === "string") ? (req2.args as string[]) : [];
+      if (args[0] !== "render" && args[0] !== "done") throw new HttpError(400, "only render and done run here");
+      const cwd = typeof req2.cwd === "string" && (req2.cwd === dir || req2.cwd.startsWith(`${dir}/`)) ? req2.cwd : dir;
+      log.info("agent.cli", { args: args.slice(0, 2) });
+      return send(res, 200, await codapple(cwd, args));
     }
     if (method === "POST" && path === "/api/agent/kick") {
       agent.kick(readJournal(dir));

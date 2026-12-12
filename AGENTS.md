@@ -59,13 +59,18 @@ arrives on msgs, ids come from the session and a counter).
 
 ## Agents
 
-`codapple serve --agent external|mock|claude`. Every adapter acts through the
+`codapple serve --agent external|mock|claude|codex`. Every adapter acts through the
 `codapple` commands (`claim`, `say`, `ask`, `done`, `render`, …), so an outside
 agent and a spawned one use the same interface. For an outside Claude Code
 session, run `codapple wait` under the Monitor tool in the work folder: it
 prints each open thread and exits, which wakes the session; handle the threads,
 then wait again. The spawned agent's instructions are
 `src/server/agent-prompt.md`.
+
+Codex runs in its workspace-write sandbox, which hides the GPU and keeps `.git`
+read-only. Its `codapple render` and `codapple done` go to the server
+(`POST /api/cli`, those two commands only, found by `CODAPPLE_SERVER`), which
+runs them outside the sandbox.
 
 ## Showing the person
 

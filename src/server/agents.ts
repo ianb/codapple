@@ -8,6 +8,8 @@
 //   commands as child processes, step by step.
 // - claude: runs headless Claude Code (`claude -p`) in the work whenever a
 //   thread is open, resuming one session so it keeps its context.
+// - codex: the same with Codex (`codex exec`), in its sandbox; the codapple
+//   server runs the commands that need the GPU or git for it.
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -18,7 +20,7 @@ import { openThreads, plainText, threads } from "../shared/journal.js";
 import { appendEntry, localDir, readJournal, SKETCH_FILE } from "../node/work.js";
 import type { Logger } from "./log.js";
 
-export type AgentName = "external" | "mock" | "claude";
+export type AgentName = "external" | "mock" | "claude" | "codex";
 
 export type AgentAdapter = {
   /** New journal entries arrived (`all` is the whole journal). */
@@ -179,31 +181,34 @@ export function activity(r: Record<string, unknown>): string | null {
   }
 }
 
-function claudeAgent(ctx: AgentContext): AgentAdapter {
+/**
+ * How to run one headless agent CLI: its command line (fresh or resuming a
+ * session), and how to read its JSON-lines output for the session id and
+ * what it is doing.
+ */
+type AgentCli = {
+  name: string;
+  bin: string;
+  args: (prompt: string, session: string) => string[];
+  env?: () => Record<string, string>;
+  read: (r: Record<string, unknown>) => { session?: string; doing?: string | null; keep?: boolean };
+};
+
+/** Runs an agent CLI whenever a thread is open, resuming one session so it keeps its context. */
+function cliAgent(ctx: AgentContext, cli: AgentCli): AgentAdapter {
   let child: ChildProcess | null = null;
-  let sessionFile = join(localDir(ctx.dir), "claude-session");
+  let sessionFile = join(localDir(ctx.dir), `${cli.name}-session`);
   let stopped = false;
   const start = (all: readonly Entry[]): void => {
     if (child !== null || stopped || openThreads(all).length === 0) return;
     const startedAt = new Date().toISOString();
     const session = existsSync(sessionFile) ? readFileSync(sessionFile, "utf8").trim() : "";
-    const args = [
-      "-p",
-      // The standing instructions, then what is waiting now (a resumed session already knows the rest).
-      `${readFileSync(PROMPT, "utf8")}\n\nWaiting for you now:\n${openThreads(all).map((t) => `- ${t.id}: ${plainText(t.messages.at(-1)!).slice(0, 200)}`).join("\n")}\n`,
-      "--output-format",
-      "stream-json",
-      "--verbose",
-      "--permission-mode",
-      "acceptEdits",
-      "--allowedTools",
-      "Bash(codapple:*),Read,Edit,Write,Glob,Grep",
-      ...(session === "" ? [] : ["--resume", session]),
-    ];
-    const env = { ...process.env, PATH: `${shimDir(ctx.dir)}:${process.env["PATH"] ?? ""}` };
-    ctx.log.info("agent.claude-start", { resume: session !== "" });
-    ctx.status({ running: true, detail: "claude is working" });
-    const proc = spawn("claude", args, { cwd: ctx.dir, env, stdio: ["ignore", "pipe", "pipe"] });
+    // The standing instructions, then what is waiting now (a resumed session already knows the rest).
+    const prompt = `${readFileSync(PROMPT, "utf8")}\n\nWaiting for you now:\n${openThreads(all).map((t) => `- ${t.id}: ${plainText(t.messages.at(-1)!).slice(0, 200)}`).join("\n")}\n`;
+    const env = { ...process.env, PATH: `${shimDir(ctx.dir)}:${process.env["PATH"] ?? ""}`, ...(cli.env?.() ?? {}) };
+    ctx.log.info(`agent.${cli.name}-start`, { resume: session !== "" });
+    ctx.status({ running: true, detail: `${cli.name} is working` });
+    const proc = spawn(cli.bin, cli.args(prompt, session), { cwd: ctx.dir, env, stdio: ["ignore", "pipe", "pipe"] });
     child = proc;
     let buffer = "";
     proc.stdout?.on("data", (d: Buffer) => {
@@ -217,20 +222,20 @@ function claudeAgent(ctx: AgentContext): AgentAdapter {
           return { raw: l };
         }
       });
+      const kept: Record<string, unknown>[] = [];
       for (const r of records) {
-        if (r["type"] === "system" && r["subtype"] === "init" && typeof r["session_id"] === "string") writeFileSync(sessionFile, r["session_id"]);
-        const doing = activity(r);
-        if (doing !== null) ctx.status({ running: true, detail: doing });
+        const said = cli.read(r);
+        if (said.session !== undefined) writeFileSync(sessionFile, said.session);
+        if (said.doing !== undefined && said.doing !== null) ctx.status({ running: true, detail: said.doing });
+        if (said.keep !== false) kept.push(r);
       }
-      // Thinking-token counts arrive many times a second and say nothing.
-      const kept = records.filter((r) => !(r["type"] === "system" && r["subtype"] === "thinking_tokens"));
-      ctx.log.stream("agent", kept.map((r) => ({ at: new Date().toISOString(), adapter: "claude", ...r })));
+      ctx.log.stream("agent", kept.map((r) => ({ at: new Date().toISOString(), adapter: cli.name, ...r })));
     });
-    proc.stderr?.on("data", (d: Buffer) => ctx.log.warn("agent.claude-stderr", { text: d.toString().slice(0, 500) }));
+    proc.stderr?.on("data", (d: Buffer) => ctx.log.warn(`agent.${cli.name}-stderr`, { text: d.toString().slice(0, 500) }));
     proc.on("close", (code) => {
       child = null;
-      ctx.log.info("agent.claude-exit", { code });
-      ctx.status(code === 0 ? { running: false } : { running: false, detail: `claude exited ${code}` });
+      ctx.log.info(`agent.${cli.name}-exit`, { code });
+      ctx.status(code === 0 ? { running: false } : { running: false, detail: `${cli.name} exited ${code}` });
       // A thread it left working goes back to open, so it is not stuck.
       for (const t of threads(readJournal(ctx.dir)).values()) {
         if (t.state === "working") appendEntry(ctx.dir, { type: "state", thread: t.id, by: "agent", action: "release", to: "open", note: "the agent stopped before finishing" });
@@ -253,6 +258,72 @@ function claudeAgent(ctx: AgentContext): AgentAdapter {
   };
 }
 
+/** Headless Claude Code: may run codapple and edit files in the work, nothing else. */
+const CLAUDE: AgentCli = {
+  name: "claude",
+  bin: "claude",
+  args: (prompt, session) => [
+    "-p",
+    prompt,
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--permission-mode",
+    "acceptEdits",
+    "--allowedTools",
+    "Bash(codapple:*),Read,Edit,Write,Glob,Grep",
+    ...(session === "" ? [] : ["--resume", session]),
+  ],
+  read: (r) => ({
+    ...(r["type"] === "system" && r["subtype"] === "init" && typeof r["session_id"] === "string" ? { session: r["session_id"] } : {}),
+    doing: activity(r),
+    // Thinking-token counts arrive many times a second and say nothing.
+    keep: !(r["type"] === "system" && r["subtype"] === "thinking_tokens"),
+  }),
+};
+
+/** What a Codex JSON event says it is doing, in a few words. */
+export function codexActivity(r: Record<string, unknown>): string | null {
+  if (r["type"] !== "item.started" && r["type"] !== "item.completed") return null;
+  const item = (r["item"] ?? {}) as { type?: string; command?: string; changes?: { path?: string }[] };
+  switch (item.type) {
+    case "command_execution": {
+      // Codex wraps each command in a login shell: show the command itself.
+      const cmd = String(item.command ?? "").replace(/^\S*bash -lc '(.*)'$/s, "$1");
+      return `running ${cmd.slice(0, 60)}`;
+    }
+    case "file_change":
+      return `writing ${item.changes?.map((c) => String(c.path ?? "").split("/").pop()).join(", ") || "a file"}`;
+    case "agent_message":
+    case "reasoning":
+      return "thinking aloud";
+    default:
+      return null;
+  }
+}
+
+/**
+ * Codex (`codex exec`), in its workspace-write sandbox: it writes only in the
+ * work, and reaches the network only for the codapple server, which runs
+ * render and done for it (the sandbox hides the GPU and keeps .git read-only).
+ */
+function codexCli(dir: string): AgentCli {
+  const sandbox = ["-c", 'sandbox_mode="workspace-write"', "-c", "sandbox_workspace_write.network_access=true", "--skip-git-repo-check", "--json"];
+  return {
+    name: "codex",
+    bin: "codex",
+    args: (prompt, session) => (session === "" ? ["exec", ...sandbox, "-C", dir, prompt] : ["exec", "resume", ...sandbox, session, prompt]),
+    env: () => {
+      const info = JSON.parse(readFileSync(join(localDir(dir), "server.json"), "utf8")) as { port: number };
+      return { CODAPPLE_SERVER: `http://127.0.0.1:${info.port}` };
+    },
+    read: (r) => ({
+      ...(r["type"] === "thread.started" && typeof r["thread_id"] === "string" ? { session: r["thread_id"] } : {}),
+      doing: codexActivity(r),
+    }),
+  };
+}
+
 export function makeAgent(name: AgentName, ctx: AgentContext): AgentAdapter {
   switch (name) {
     case "external":
@@ -261,8 +332,10 @@ export function makeAgent(name: AgentName, ctx: AgentContext): AgentAdapter {
     case "mock":
       return mockAgent(ctx);
     case "claude":
-      return claudeAgent(ctx);
+      return cliAgent(ctx, CLAUDE);
+    case "codex":
+      return cliAgent(ctx, codexCli(ctx.dir));
     default:
-      throw new Error(`unknown agent "${String(name)}" (external, mock, claude)`);
+      throw new Error(`unknown agent "${String(name)}" (external, mock, claude, codex)`);
   }
 }

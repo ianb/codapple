@@ -115,7 +115,9 @@ over it, numbered as the person sees them).
 Adapters decide who answers (`codapple serve --agent`): **external** (an agent
 outside, such as a Claude Code session running `codapple wait` under Monitor),
 **claude** (the server runs headless Claude Code whenever a thread is open,
-resuming one session), and **mock** (a scripted agent for tests, acting through
+resuming one session), **codex** (the same with `codex exec`, sandboxed; the
+server runs `render` and `done` for it, since the sandbox hides the GPU and
+keeps git read-only), and **mock** (a scripted agent for tests, acting through
 the same commands).
 
 ## The person's side
