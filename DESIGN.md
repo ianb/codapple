@@ -89,18 +89,33 @@ the marks in the context of the words and works out what was meant.
 
 ## A studio is a folder of works
 
-A studio (a folder with `studio.json`) is one git repository holding a work
-per subfolder; every git command on a work is scoped to its folder, so each
-keeps its own history. `codapple serve <studio>` serves its front page (the
-drawings, newest first, and a form that starts a new one: title, kind, and
-what it should be, which becomes the first message) and each work at
-`/d/<folder>/`, opened with its own agent session on its first visit. The
-page asks for everything under its own folder, so a work served alone (at
-`/`) and in a studio run the same code.
+A studio (a folder with `studio.json`) is one git repository holding its
+drawings: a drawing is a folder with a `work.json`, and other folders are
+groups (`maps/isles`). Drawings do not nest. Every git command on a drawing
+is scoped to its folder, so each keeps its own history; a moved drawing
+records where it was (`formerly` in work.json), and its history and past code
+follow it there.
 
-The agent works in its drawing's folder but can read the whole studio. The
-studio's `AGENTS.md` (which its `CLAUDE.md` includes) is for instructions
-every drawing's agent follows: Codex and Claude Code each find it themselves.
+`codapple serve <studio>` serves the front page and each drawing at
+`/d/<path>/`, opened with its own agent session on its first visit (or when
+the studio agent gives it something to do). The page asks for everything
+under its own folder, so a drawing served alone (at `/`) and in a studio run
+the same code.
+
+The front page shows the drawings by group, the kinds a new drawing can be
+(size, paint layers, a link to the starter sketch), and a conversation with
+the **studio agent**. That agent does not draw: with `codapple studio …`
+(`new`, `tell`, `mv`, `cp`, `rename`, `rm`, `list`, `kinds`, `template`,
+`reply`) it starts drawings, whose intention becomes the first message for
+their own agent, passes requests on, and reorganizes. While the studio is
+served those commands run in the server, which closes a drawing before moving
+or removing it; each is a commit. Its instructions are
+`src/server/studio-prompt.md`; its conversation is the studio's own
+`journal.jsonl`.
+
+Every agent can read the whole studio. The studio's `AGENTS.md` (which its
+`CLAUDE.md` includes) holds instructions every drawing's agent follows; Codex
+and Claude Code each find it themselves.
 
 ## The journal
 

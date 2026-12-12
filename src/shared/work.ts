@@ -11,6 +11,8 @@ export type WorkInfo = {
   intention: string;
   width: number;
   height: number;
+  /** In a studio: the folders (from the studio's root) this work was in before a move, oldest first; its history follows them. */
+  formerly?: string[];
 };
 
 /** A brush stroke being drawn on the page (it becomes a paint mark in the message). `size` is the brush diameter in work units. */

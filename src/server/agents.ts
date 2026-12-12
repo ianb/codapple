@@ -35,6 +35,8 @@ export type AgentContext = {
   log: Logger;
   status: (s: { running: boolean; detail?: string }) => void;
   mock?: MockOptions;
+  /** The agent's standing instructions (a file); a drawing's by default. The studio agent has its own. */
+  prompt?: string;
 };
 
 export const CODAPPLE_BIN = fileURLToPath(new URL("../../bin/codapple.js", import.meta.url));
@@ -159,6 +161,7 @@ function mockAgent(ctx: AgentContext): AgentAdapter {
 // --- claude -------------------------------------------------------------------
 
 const PROMPT = fileURLToPath(new URL("./agent-prompt.md", import.meta.url));
+export const STUDIO_PROMPT = fileURLToPath(new URL("./studio-prompt.md", import.meta.url));
 
 /** What a stream-json record says the agent is doing, in a few words, for the page's status line. */
 export function activity(r: Record<string, unknown>): string | null {
@@ -205,7 +208,7 @@ function cliAgent(ctx: AgentContext, cli: AgentCli): AgentAdapter {
     const startedAt = new Date().toISOString();
     const session = existsSync(sessionFile) ? readFileSync(sessionFile, "utf8").trim() : "";
     // The standing instructions, then what is waiting now (a resumed session already knows the rest).
-    const prompt = `${readFileSync(PROMPT, "utf8")}\n\nWaiting for you now:\n${openThreads(all).map((t) => `- ${t.id}: ${plainText(t.messages.at(-1)!).slice(0, 200)}`).join("\n")}\n`;
+    const prompt = `${readFileSync(ctx.prompt ?? PROMPT, "utf8")}\n\nWaiting for you now:\n${openThreads(all).map((t) => `- ${t.id}: ${plainText(t.messages.at(-1)!).slice(0, 200)}`).join("\n")}\n`;
     const env = { ...process.env, PATH: `${shimDir(ctx.dir)}:${process.env["PATH"] ?? ""}`, ...(cli.env?.() ?? {}) };
     ctx.log.info(`agent.${cli.name}-start`, { resume: session !== "" });
     ctx.status({ running: true, detail: `${cli.name} is working` });

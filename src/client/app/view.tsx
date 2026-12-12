@@ -389,7 +389,7 @@ function MessageView({ msg, focus, d, numbers, hover, shown }: { msg: MessageEnt
   return (
     <div class={`message by-${msg.by}`} data-message={msg.id} onMouseEnter={marked && focus ? () => d({ type: "hoverMessage", message: msg.id }) : undefined} onMouseLeave={marked && focus ? () => d({ type: "hoverMessage", message: null }) : undefined}>
       <div class="who">
-        {msg.by === "person" ? "you" : "agent"}
+        {msg.by === "agent" ? "agent" : msg.via === "studio" ? "studio agent, for you" : "you"}
         {marked && focus && (
           <button class={`marks-toggle ${shown ? "on" : ""}`} title={shown ? "Hide this message's marks on the picture" : "Keep this message's marks on the picture"} onClick={(e) => {
             e.stopPropagation();

@@ -11,6 +11,7 @@ import { basename, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const CLIENT_ENTRY = fileURLToPath(new URL("../client/main.tsx", import.meta.url));
+const STUDIO_ENTRY = fileURLToPath(new URL("../client/studio.tsx", import.meta.url));
 
 // dapple's browser source writes NodeNext `.js` specifiers for `.ts` files.
 const tsFromJs: Plugin = {
@@ -59,7 +60,8 @@ export async function clientBundler(opts: { watch: boolean; onBuild: (build: str
     },
   };
   const ctx: BuildContext = await context({
-    entryPoints: [CLIENT_ENTRY],
+    // The drawing's page (served as app.js and app.css) and the studio's front page.
+    entryPoints: { main: CLIENT_ENTRY, studio: STUDIO_ENTRY },
     bundle: true,
     format: "esm",
     platform: "browser",

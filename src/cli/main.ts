@@ -4,7 +4,8 @@
 // driven from a script or a test. `serve` runs the page; `dev …` are the
 // development tools (dev.ts).
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, readdirSync, rmSync, watch, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
+import { runStudio, STUDIO_USAGE } from "../node/studio.js";
 import { overlaySketch, shownMarks } from "../node/overlay.js";
 import { createRequire } from "node:module";
 import { basename, dirname, join, relative, resolve } from "node:path";
@@ -29,6 +30,7 @@ import {
   readInfo,
   readJournal,
   readThreads,
+  studioOf,
 } from "../node/work.js";
 
 export const USAGE = `usage: codapple <command> [args] [options]
@@ -226,6 +228,18 @@ export function render(dir: string, opts: { out?: string; thread?: Thread } = {}
   }
 }
 
+/** The URL of the server serving a studio, from the note it leaves in the studio's .codapple folder, or null. */
+function studioServer(studio: string): string | null {
+  try {
+    const info = JSON.parse(readFileSync(join(studio, ".codapple", "server.json"), "utf8")) as { url?: string; pid?: number };
+    if (info.url === undefined || info.pid === undefined) return null;
+    process.kill(info.pid, 0); // still running?
+    return info.url;
+  } catch {
+    return null;
+  }
+}
+
 export async function main(argv: string[]): Promise<void> {
   const [command, ...rest] = argv;
   if (command === "dev") {
@@ -235,6 +249,23 @@ export async function main(argv: string[]): Promise<void> {
   if (command === "serve") {
     const { serveCommand } = await import("../server/main.js");
     return serveCommand(rest);
+  }
+  if (command === "studio") {
+    // The studio agent's commands. While the studio is served they run in the server, which closes a
+    // drawing before moving or removing it and shows every change on the page; otherwise here.
+    const studio = studioOf(process.cwd());
+    if (studio === null) throw new UsageError(`not in a studio: no studio.json in ${process.cwd()} or above`);
+    if (rest.length === 0 || rest[0] === "help" || rest.includes("--help")) return console.log(STUDIO_USAGE);
+    const served = studioServer(studio);
+    if (served !== null) {
+      const res = await fetch(`${served}api/studio/run`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ args: rest }) }).catch(() => null);
+      if (res !== null) {
+        const r = (await res.json()) as { out?: string; error?: string };
+        if (r.error !== undefined) throw new UsageError(r.error);
+        return console.log(r.out ?? "");
+      }
+    }
+    return console.log(runStudio(studio, rest));
   }
   // In a sandbox that hides the GPU and keeps .git read-only (Codex's), the commands that
   // render or commit are run by the codapple server, outside it, with the same arguments.

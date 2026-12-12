@@ -43,6 +43,15 @@ function git(dir: string, args: string[]): string {
   return execFileSync("git", args, { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
+/** The pathspecs of a work's history: its folder, and in a studio the folders it was moved from. */
+function scopes(dir: string): string[] {
+  let formerly: string[] = [];
+  try {
+    formerly = (JSON.parse(readFileSync(join(dir, WORK_FILE), "utf8")) as WorkInfo).formerly ?? [];
+  } catch {}
+  return [".", ...formerly.map((p) => `:(top)${p}`)];
+}
+
 // A work is a folder in a git repository: its own, or a studio's, shared with
 // other works. Every git command here is scoped to the work's folder ("."), so
 // works in one repository keep separate histories.
@@ -50,7 +59,7 @@ function git(dir: string, args: string[]): string {
 /** The work's latest commit (the newest that touched its folder), or null before the first. */
 export function headCommit(dir: string): string | null {
   try {
-    const sha = git(dir, ["log", "-1", "--format=%H", "--", "."]);
+    const sha = git(dir, ["log", "-1", "--format=%H", "--", ...scopes(dir)]);
     return sha === "" ? null : sha;
   } catch {
     return null;
@@ -95,22 +104,6 @@ sketch-tea.ts, their journal.jsonl), but change only the drawing you are
 working on.
 `;
 
-/** The works in a studio: its folders holding a work.json, newest change first. */
-export function studioWorks(studio: string): { name: string; dir: string; info: WorkInfo; changed: string | null }[] {
-  return readdirSync(studio, { withFileTypes: true })
-    .filter((e) => e.isDirectory() && !e.name.startsWith(".") && existsSync(join(studio, e.name, WORK_FILE)))
-    .map((e) => {
-      const d = join(studio, e.name);
-      let changed: string | null = null;
-      try {
-        changed = git(d, ["log", "-1", "--format=%aI", "--", "."]) || null;
-      } catch {}
-      const journal = join(d, JOURNAL_FILE);
-      const touched = existsSync(journal) ? statSync(journal).mtime.toISOString() : null;
-      return { name: e.name, dir: d, info: readInfo(d), changed: [changed, touched].filter((x) => x !== null).sort().at(-1) ?? null };
-    })
-    .sort((a, b) => (b.changed ?? "").localeCompare(a.changed ?? ""));
-}
 
 /** The person's files: the work's info. The agent's commits leave them out. (Paint is not a file: it is in messages.) */
 export const PERSON_PATHS = ["work.json"];
@@ -125,7 +118,7 @@ export function commitPaths(dir: string, message: string, paths: readonly string
     try {
       git(dir, ["add", "-A", "--", ...paths, JOURNAL_FILE]);
       // Only this work's staged files: another work in the same repository may be mid-commit.
-      const staged = git(dir, ["diff", "--cached", "--name-only", "--relative", "--", "."]).split("\n").filter((f) => f !== "");
+      const staged = git(dir, ["diff", "--cached", "--name-only", "--no-renames", "--relative", "--", "."]).split("\n").filter((f) => f !== "");
       if (staged.length > 0) git(dir, ["commit", "-q", "-m", message, "--", ...staged]);
       return headCommit(dir);
     } catch (e) {
@@ -159,7 +152,7 @@ export type Commit = { sha: string; at: string; subject: string };
 /** The work's history, newest first. */
 export function history(dir: string, limit = 200): Commit[] {
   if (headCommit(dir) === null) return [];
-  const out = git(dir, ["log", `-${limit}`, "--format=%H%x09%aI%x09%s", "--", "."]);
+  const out = git(dir, ["log", `-${limit}`, "--format=%H%x09%aI%x09%s", "--", ...scopes(dir)]);
   return out
     .split("\n")
     .filter((l) => l !== "")
@@ -176,15 +169,21 @@ export function history(dir: string, limit = 200): Commit[] {
  * built again. Returns the files written.
  */
 export function codeAt(dir: string, commit: string, into: string): string[] {
-  const files = git(dir, ["ls-tree", "-r", "--name-only", commit, "--", "."])
-    .split("\n")
-    .filter((f) => /\.(ts|tsx|js|mjs|json)$/.test(f) && !f.startsWith("assets/") && !f.startsWith(".codapple/"));
-  for (const f of files) {
-    const out = join(into, f);
-    mkdirSync(dirname(out), { recursive: true });
-    writeFileSync(out, execFileSync("git", ["show", `${commit}:./${f}`], { cwd: dir, maxBuffer: 64 * 1024 * 1024 }));
+  // Where the work was at that commit: its folder now, or one it was moved from (paths from the repository's root).
+  const here = git(dir, ["rev-parse", "--show-prefix"]);
+  const formerly = scopes(dir).slice(1).map((p) => `${p.slice(":(top)".length)}/`);
+  for (const at of [here, ...formerly]) {
+    const listed = git(dir, ["ls-tree", "-r", "--name-only", "--full-name", commit, "--", `:(top)${at === "" ? "." : at}`]).split("\n").filter((f) => f !== "");
+    if (listed.length === 0) continue;
+    const files = listed.map((f) => f.slice(at.length)).filter((f) => /\.(ts|tsx|js|mjs|json)$/.test(f) && !f.startsWith("assets/") && !f.startsWith(".codapple/"));
+    for (const f of files) {
+      const out = join(into, f);
+      mkdirSync(dirname(out), { recursive: true });
+      writeFileSync(out, execFileSync("git", ["show", `${commit}:${at}${f}`], { cwd: dir, maxBuffer: 64 * 1024 * 1024 }));
+    }
+    return files;
   }
-  return files;
+  return [];
 }
 
 export function fileAt(dir: string, commit: string, path: string): string | null {

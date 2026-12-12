@@ -68,6 +68,8 @@ export type MessageEntry = Base & {
   parts: Part[];
   marks: Mark[];
   speech?: Speech;
+  /** Written by the studio's agent on the person's behalf (`codapple studio tell`), not typed by them. */
+  via?: "studio";
 };
 
 export type StateEntry = Base & { type: "state"; thread: string; by: Who; action: Action; to: State; note?: string };
