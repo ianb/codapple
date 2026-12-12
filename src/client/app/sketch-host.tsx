@@ -12,7 +12,8 @@
 // the view itself: its canvas is the stage, it is told "x y scale" (the work
 // point at the stage's top left, screen pixels per work unit) whenever the
 // view moves, and so it can draw more detail closer in. A change in the
-// stage's size remounts it at the new size, once the size settles.
+// stage's size remounts it at the new size, once the size settles. An SVG
+// drawing (medium "svg") is an image of the work, zoomed like a picture.
 import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { mountSketch } from "@ianb/dapple/browser";
@@ -20,6 +21,7 @@ import type { Msg, View } from "./model.js";
 import { viewParam } from "../../shared/journal.js";
 import type { SeenView } from "../../shared/journal.js";
 import { at } from "../base.js";
+import type { Medium } from "../../shared/work.js";
 
 /** `aware`: it draws the view, mounted at `size` (the stage's "WxH"); `wants`: its module declares `view`, so it should, once the stage has a size. */
 /** One dapple figure, in an element of its own. */
@@ -69,7 +71,7 @@ const RESIZE_SETTLE_MS = 250;
 /** How long the view must hold still before a view-drawing figure is asked to draw it. */
 const VIEW_SETTLE_MS = 180;
 
-export function SketchHost({ version, width, height, view, stage, d }: { version: string; width: number; height: number; view: View; stage: { width: number; height: number } | null; d: (msg: Msg) => void }): JSX.Element {
+export function SketchHost({ version, medium, width, height, view, stage, d }: { version: string; medium: Medium; width: number; height: number; view: View; stage: { width: number; height: number } | null; d: (msg: Msg) => void }): JSX.Element {
   const ref = useRef<HTMLDivElement>(null);
   // The drawing on show, and the one being mounted to replace it.
   const shown = useRef<Layer | null>(null);
@@ -176,6 +178,22 @@ export function SketchHost({ version, width, height, view, stage, d }: { version
       layer.el.append(el);
       return { el, mounted: null };
     };
+    if (medium === "svg") {
+      // A static SVG: an image of the work, zoomed like a picture. Nothing in it runs.
+      layer.over = fig();
+      const img = document.createElement("img");
+      img.className = "sketch-svg";
+      img.alt = "";
+      img.draggable = false;
+      layer.over.el.append(img);
+      place(layer);
+      img.src = `${at("/drawing.svg")}?v=${version}`;
+      img
+        .decode()
+        .then(() => void painted().then(swap))
+        .catch(() => failed(new Error("the SVG could not be shown as an image")));
+      return;
+    }
     import(/* @vite-ignore */ `${at("/sketch.js")}?v=${version}`)
       .then((module: unknown) => {
         if (!live()) return;
@@ -215,7 +233,7 @@ export function SketchHost({ version, width, height, view, stage, d }: { version
         });
       })
       .catch(failed);
-  }, [version, remount, ready]);
+  }, [version, remount, ready, medium]);
 
   // Each move of the view: every layer follows it.
   useEffect(() => {

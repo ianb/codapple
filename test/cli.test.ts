@@ -42,7 +42,7 @@ let thread: string;
 before(() => {
   root = mkdtempSync(join(tmpdir(), "codapple-cli-"));
   work = join(root, "w");
-  run(["init", work, "--kind", "map", "--intention", "a map of islands"], root);
+  run(["init", work, "--medium", "dapple", "--kind", "map", "--intention", "a map of islands"], root);
   thread = (JSON.parse(run(["wait", "--timeout", "1"]).trim().split("\n")[0]!) as { thread: string }).thread;
 });
 after(() => rmSync(root, { recursive: true, force: true }));

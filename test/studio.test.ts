@@ -26,9 +26,21 @@ test("works in a studio share its repository and keep their own histories", () =
   assert.deepEqual(listWorks(s).map((w) => w.path).sort(), ["a", "b"]);
 });
 
+test("studio new: a drawing is made as a dapple sketch or an SVG, and must say which", () => {
+  const s = studio();
+  assert.throws(() => runStudio(s, ["new", "Plain"]), /new needs --medium dapple\|svg/);
+  assert.throws(() => runStudio(s, ["new", "Plain", "--medium", "png"]), /new needs --medium/);
+  assert.match(runStudio(s, ["new", "Barn", "--medium", "svg", "--kind", "picture"]), /^made barn/);
+  const dir = join(s, "barn");
+  assert.equal(readInfo(dir).medium, "svg");
+  assert.ok(!existsSync(join(dir, "sketch-tea.ts")));
+  assert.match(readFileSync(join(dir, "drawing.svg"), "utf8"), /<svg xmlns="http:\/\/www.w3.org\/2000\/svg" width="1000" height="750" viewBox="0 0 1000 750">/);
+  assert.match(runStudio(s, ["list"]), /barn {2}"Barn" {2}picture, svg/);
+});
+
 test("studio commands: new, a move into a group keeps history and old code, copy, rename, remove", () => {
   const s = studio();
-  assert.match(runStudio(s, ["new", "Harbor", "Town", "--kind", "map", "--intention", "a harbor"]), /^made harbor-town/);
+  assert.match(runStudio(s, ["new", "Harbor", "Town", "--medium", "dapple", "--kind", "map", "--intention", "a harbor"]), /^made harbor-town/);
   const first = join(s, "harbor-town");
   writeFileSync(join(first, "sketch-tea.ts"), "// the harbor, drawn\n");
   const drawn = commitPaths(first, "drew the harbor");
@@ -44,7 +56,7 @@ test("studio commands: new, a move into a group keeps history and old code, copy
   assert.ok(codeAt(moved, drawn!, into).includes("sketch-tea.ts"));
   assert.equal(readFileSync(join(into, "sketch-tea.ts"), "utf8"), "// the harbor, drawn\n");
   // A drawing does not go inside a drawing.
-  assert.throws(() => runStudio(s, ["new", "Inner", "--path", "maps/harbor/inner"]), /drawings do not go inside drawings/);
+  assert.throws(() => runStudio(s, ["new", "Inner", "--medium", "dapple", "--path", "maps/harbor/inner"]), /drawings do not go inside drawings/);
   runStudio(s, ["cp", "maps/harbor", "maps/harbor-night", "--title", "Harbor at night"]);
   assert.equal(readInfo(join(s, "maps", "harbor-night")).title, "Harbor at night");
   assert.equal(readFileSync(join(s, "maps", "harbor-night", "journal.jsonl"), "utf8"), "");
@@ -67,7 +79,7 @@ test("the studio's server: state, the person's message, commands, and a drawing'
   try {
     const run = async (args: string[]): Promise<{ out?: string; error?: string }> =>
       (await (await fetch(`${served.url}api/studio/run`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ args }) })).json()) as { out?: string; error?: string };
-    assert.match((await run(["new", "Harbor", "--path", "maps/harbor"])).out ?? "", /made maps\/harbor/);
+    assert.match((await run(["new", "Harbor", "--medium", "svg", "--path", "maps/harbor"])).out ?? "", /made maps\/harbor/);
     assert.match((await run(["rm", "nope"])).error ?? "", /no drawing at nope/);
     const work = (await (await fetch(`${served.url}d/maps/harbor/api/work`)).json()) as { info: { title: string }; studio: string };
     assert.equal(work.info.title, "Harbor");

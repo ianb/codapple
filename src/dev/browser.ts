@@ -2,27 +2,10 @@
 // agent-browser installs it, the same one dapple's perf tool uses) through
 // playwright-core, with WebGPU on (the agent's drawing runs on it) and a fake
 // microphone that plays a given audio file, so voice can be tested too.
-import { existsSync, readdirSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { chromium } from "playwright-core";
+import { findChrome } from "../node/chrome.js";
+export { findChrome };
 import type { Browser, ConsoleMessage, Page } from "playwright-core";
-
-export function findChrome(): string {
-  const named = process.env["CODAPPLE_CHROME"];
-  if (named !== undefined && named !== "") return named;
-  const dir = join(homedir(), ".agent-browser/browsers");
-  const testing = existsSync(dir)
-    ? readdirSync(dir)
-        .filter((d) => d.startsWith("chrome-"))
-        .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
-        .map((d) => join(dir, d, "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"))
-        .find((p) => existsSync(p))
-    : undefined;
-  const found = testing ?? ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"].find((p) => existsSync(p));
-  if (found === undefined) throw new Error("no Chrome found; set CODAPPLE_CHROME");
-  return found;
-}
 
 export type Opened = { browser: Browser; page: Page; console: string[]; close: () => Promise<void> };
 
@@ -56,7 +39,7 @@ export async function settled(page: Page, timeout = 15000): Promise<void> {
       const app = (window as unknown as { codapple?: { model: () => { work: unknown; layersShown: { render: boolean } } } }).codapple;
       if (app === undefined || app.model().work === null) return false;
       if (!app.model().layersShown.render) return true;
-      return document.querySelector(".sketch-host canvas") !== null || document.querySelector(".sketch-error") !== null;
+      return document.querySelector(".sketch-host canvas, .sketch-host img") !== null || document.querySelector(".sketch-error") !== null;
     },
     undefined,
     { timeout },

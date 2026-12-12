@@ -9,6 +9,7 @@ import type { Piece } from "./markdown.js";
 import { author, CHAT_THREAD, conversation, markNumbers, shapeCenter, threads as foldThreads } from "../../shared/journal.js";
 import type { LayerDef } from "../../shared/kinds.js";
 import type { Stroke } from "../../shared/work.js";
+import { mediumOf } from "../../shared/work.js";
 import type { Dispatch } from "../tea.js";
 import type { Model, Msg, Past, Segment, Tool } from "./model.js";
 import { composerParts } from "./model.js";
@@ -220,7 +221,7 @@ function Stage({ m, d, shownMarks }: { m: Model; d: D; shownMarks: Shown[] }): J
         <div class="base" style={{ background: kind.base.color }} />
       </div>
       {/* In the stage, not the sheet: a drawing that draws the view itself is the stage's size; the host places each figure. */}
-      {m.layersShown.render && shownSketch !== "" && <SketchHost version={shownSketch} width={info.width} height={info.height} view={m.view} stage={m.stage} d={d} />}
+      {m.layersShown.render && shownSketch !== "" && <SketchHost version={shownSketch} medium={mediumOf(info)} width={info.width} height={info.height} view={m.view} stage={m.stage} d={d} />}
       <div class="sheet over" style={{ width: `${info.width}px`, height: `${info.height}px`, transform: `translate(${m.view.x}px, ${m.view.y}px) scale(${scale})` }}>
         {m.labelDraft !== null && (
           // Keyed by place, so each draft is its own input and its blur names it.

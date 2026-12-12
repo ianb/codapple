@@ -60,3 +60,4 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: 
 /* The studio agent changed here (engine or model). */
 .agent-break { display: flex; align-items: center; gap: 8px; margin: 14px 0 10px; color: #868e96; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
 .agent-break::before, .agent-break::after { content: ""; flex: 1; border-top: 2px solid #ced4da; }
+.card .medium { display: inline-block; margin-right: 6px; padding: 0 5px; border-radius: 3px; background: #e9e1f5; color: #5b3f8c; font-size: 10px; font-weight: 700; letter-spacing: 0.04em; }

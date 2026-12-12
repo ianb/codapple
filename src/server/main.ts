@@ -39,6 +39,8 @@ import { KINDS, kindOf } from "../shared/kinds.js";
 import type { Logger } from "./log.js";
 import { makeLogger } from "./log.js";
 import { buildSketch, clientBundler } from "./bundle.js";
+import { svgProblem } from "../node/svg.js";
+import { drawingFile, mediumOf } from "../shared/work.js";
 import type { ClientBundle } from "./bundle.js";
 import type { AgentAdapter, AgentName } from "./agents.js";
 import { agentModels, codapple, makeAgent, noteAgent, readModel, STUDIO_PROMPT, writeModel } from "./agents.js";
@@ -406,6 +408,29 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
     const file = join(sketchDir, `${version}.js`);
     return /^[0-9a-f]{12}$/.test(version) && existsSync(file) ? readFileSync(file, "utf8") : null;
   };
+  // The drawing's medium: a dapple sketch is bundled to /sketch.js; an SVG is checked and served as /drawing.svg.
+  const medium = mediumOf(readInfo(dir));
+  const sketchSvg = (version: string): string | null => {
+    const file = join(sketchDir, `${version}.svg`);
+    return /^[0-9a-f]{12}$/.test(version) && existsSync(file) ? readFileSync(file, "utf8") : null;
+  };
+  /** Build a drawing file: a bundle, or a checked SVG, kept under its content hash. */
+  const buildDrawing = async (file: string): Promise<{ ok: true; version: string } | { ok: false; error: string }> => {
+    if (medium === "svg") {
+      if (!existsSync(file)) return { ok: false, error: `no drawing at ${file}` };
+      const text = readFileSync(file, "utf8");
+      const problem = svgProblem(text);
+      if (problem !== null) return { ok: false, error: problem };
+      const version = createHash("sha256").update(text).digest("hex").slice(0, 12);
+      writeFileSync(join(sketchDir, `${version}.svg`), text);
+      return { ok: true, version };
+    }
+    const result = await buildSketch(file);
+    if (!result.ok) return result;
+    const version = createHash("sha256").update(result.code).digest("hex").slice(0, 12);
+    writeFileSync(join(sketchDir, `${version}.js`), result.code);
+    return { ok: true, version };
+  };
   let building: Promise<void> | null = null;
   let again = false;
   const rebuildSketch = async (): Promise<void> => {
@@ -417,10 +442,9 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
       do {
         again = false;
         const started = Date.now();
-        const result = await buildSketch(join(dir, SKETCH_FILE));
+        const result = await buildDrawing(join(dir, drawingFile(medium)));
         if (result.ok) {
-          const version = createHash("sha256").update(result.code).digest("hex").slice(0, 12);
-          writeFileSync(join(sketchDir, `${version}.js`), result.code);
+          const version = result.version;
           sketch = { version };
           log.info("sketch.built", { version, ms: Date.now() - started });
         } else {
@@ -447,16 +471,15 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
       p = (async () => {
         const into = localDir(dir, join("at", sha));
         const files = codeAt(dir, sha, into);
-        if (!files.includes(SKETCH_FILE)) return null;
+        if (!files.includes(drawingFile(medium))) return null;
         const started = Date.now();
-        const result = await buildSketch(join(into, SKETCH_FILE));
+        const result = await buildDrawing(join(into, drawingFile(medium)));
         rmSync(into, { recursive: true, force: true });
         if (!result.ok) {
           log.warn("sketch.at-failed", { sha, error: result.error });
           return { version: "", error: result.error };
         }
-        const version = createHash("sha256").update(result.code).digest("hex").slice(0, 12);
-        writeFileSync(join(sketchDir, `${version}.js`), result.code);
+        const version = result.version;
         log.info("sketch.at", { sha: sha.slice(0, 7), version, ms: Date.now() - started });
         return { version };
       })();
@@ -531,7 +554,7 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
     watch(dir, (_event, name) => {
       if (name === JOURNAL_FILE) safely("watch", readNewEntries);
       else if (name === "work.json") safely("watch", pushInfo);
-      else if (name !== null && name.endsWith("-tea.ts") && !name.startsWith("codapple-")) {
+      else if (name !== null && (medium === "svg" ? name === drawingFile("svg") : name.endsWith("-tea.ts") && !name.startsWith("codapple-"))) {
         clearTimeout(sketchTimer);
         sketchTimer = setTimeout(() => void rebuildSketch(), 60);
       }
@@ -558,6 +581,14 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
       const code = sketchCode(url.searchParams.get("v") ?? sketch.version);
       if (code === null) throw new HttpError(404, `no sketch build ${url.searchParams.get("v") ?? ""}`);
       return send(res, 200, code, "text/javascript");
+    }
+    if (method === "GET" && path === "/drawing.svg") {
+      const text = sketchSvg(url.searchParams.get("v") ?? sketch.version);
+      if (text === null) throw new HttpError(404, `no drawing ${url.searchParams.get("v") ?? ""}`);
+      // The page shows it as an image, where nothing runs; opened on its own, nothing runs either.
+      res.writeHead(200, { "content-type": "image/svg+xml", "cache-control": "no-store", "content-security-policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; sandbox" });
+      res.end(text);
+      return;
     }
     if (method === "GET" && path === "/events") {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });

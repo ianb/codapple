@@ -10,6 +10,8 @@ import { randomBytes } from "node:crypto";
 import type { Entry, NewEntry, Thread } from "../shared/journal.js";
 import { parseJournal, threads } from "../shared/journal.js";
 import type { WorkInfo } from "../shared/work.js";
+import { drawingFile, mediumOf } from "../shared/work.js";
+import { svgStarter } from "./svg.js";
 import { kindOf } from "../shared/kinds.js";
 
 export const WORK_FILE = "work.json";
@@ -173,9 +175,10 @@ export function codeAt(dir: string, commit: string, into: string): string[] {
   const here = git(dir, ["rev-parse", "--show-prefix"]);
   const formerly = scopes(dir).slice(1).map((p) => `${p.slice(":(top)".length)}/`);
   for (const at of [here, ...formerly]) {
-    const listed = git(dir, ["ls-tree", "-r", "--name-only", "--full-name", commit, "--", `:(top)${at === "" ? "." : at}`]).split("\n").filter((f) => f !== "");
+    // (ls-tree matches no magic pathspec for the repository's root: a work at the root lists the whole tree.)
+    const listed = git(dir, ["ls-tree", "-r", "--name-only", "--full-name", commit, ...(at === "" ? [] : ["--", `:(top)${at}`])]).split("\n").filter((f) => f !== "");
     if (listed.length === 0) continue;
-    const files = listed.map((f) => f.slice(at.length)).filter((f) => /\.(ts|tsx|js|mjs|json)$/.test(f) && !f.startsWith("assets/") && !f.startsWith(".codapple/"));
+    const files = listed.map((f) => f.slice(at.length)).filter((f) => /\.(ts|tsx|js|mjs|json|svg)$/.test(f) && !f.startsWith("assets/") && !f.startsWith(".codapple/"));
     for (const f of files) {
       const out = join(into, f);
       mkdirSync(dirname(out), { recursive: true });
@@ -215,7 +218,7 @@ export function appendEntry(dir: string, entry: NewEntry, opts: { commit?: strin
 }
 
 /**
- * Make a new work in `dir`: work.json, the kind's starter sketch (sized to the work),
+ * Make a new work in `dir`: work.json, its drawing file (the kind's starter sketch, or a blank SVG, sized to the work),
  * an empty journal whose first message is the person's intention, and a first
  * commit.
  */
@@ -228,11 +231,15 @@ export function initWork(dir: string, info: WorkInfo, opts: { via?: "studio" } =
   writeFileSync(join(root, JOURNAL_FILE), "");
   writeFileSync(join(root, "assets", ".keep"), "");
   writeFileSync(join(root, ".gitignore"), `${LOCAL_DIR}/\n`);
-  const starter = readFileSync(join(KINDS_DIR, kind.id, "starter-tea.ts"), "utf8");
-  writeFileSync(join(root, SKETCH_FILE), starter.replace(/^const WORK = .*$/m, `const WORK = { width: ${info.width}, height: ${info.height} };`));
+  const medium = mediumOf(info);
+  if (medium === "svg") writeFileSync(join(root, drawingFile("svg")), svgStarter(kind, info.width, info.height));
+  else {
+    const starter = readFileSync(join(KINDS_DIR, kind.id, "starter-tea.ts"), "utf8");
+    writeFileSync(join(root, SKETCH_FILE), starter.replace(/^const WORK = .*$/m, `const WORK = { width: ${info.width}, height: ${info.height} };`));
+  }
   // In a studio the repository is the studio's; a work on its own gets one.
   if (studioOf(root) === null && !existsSync(join(root, ".git"))) git(root, ["init", "-q", "-b", "main"]);
-  const commit = commitPaths(root, `init: ${kind.title.toLowerCase()}, "${info.title}"`);
+  const commit = commitPaths(root, `init: ${kind.title.toLowerCase()}${medium === "svg" ? " (SVG)" : ""}, "${info.title}"`);
   if (info.intention.trim() !== "") {
     // Typed by the person (codapple init), or written for them by the studio agent: said which.
     appendEntry(root, { type: "message", id: newId("m"), thread: newId("t"), by: "person", parts: [{ text: info.intention }], marks: [], ...(opts.via === undefined ? {} : { via: opts.via }) }, { commit });

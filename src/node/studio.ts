@@ -9,7 +9,8 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statS
 import { dirname, join, relative, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
-import type { WorkInfo } from "../shared/work.js";
+import type { Medium, WorkInfo } from "../shared/work.js";
+import { mediumOf, MEDIUMS } from "../shared/work.js";
 import { KINDS, kindOf } from "../shared/kinds.js";
 import { CHAT_THREAD, openThreads, plainText, threads, transition } from "../shared/journal.js";
 import { appendEntry, initWork, JOURNAL_FILE, LOCAL_DIR, newId, readInfo, readJournal, WORK_FILE, WorkError } from "./work.js";
@@ -108,7 +109,7 @@ export function freePath(studio: string, title: string, folder = ""): string {
   }
 }
 
-export type NewWork = { title: string; kind?: string; intention?: string; size?: [number, number] };
+export type NewWork = { title: string; medium: Medium; kind?: string; intention?: string; size?: [number, number] };
 
 /** Make a drawing. Its intention, if any, is its first message: its own agent starts on it. */
 export function newWork(studio: string, path: string, w: NewWork): string {
@@ -116,7 +117,7 @@ export function newWork(studio: string, path: string, w: NewWork): string {
   const kind = kindOf(w.kind ?? "map");
   const [width, height] = w.size ?? kind.size;
   // The studio agent wrote the intention, from what the person told it: it is labelled as its words.
-  initWork(dir, { kind: kind.id, title: w.title, intention: (w.intention ?? "").trim(), width, height }, { via: "studio" });
+  initWork(dir, { kind: kind.id, medium: w.medium, title: w.title, intention: (w.intention ?? "").trim(), width, height }, { via: "studio" });
   return path;
 }
 
@@ -198,7 +199,7 @@ export function touches(args: readonly string[]): string[] {
 
 export const STUDIO_USAGE = `codapple studio <command>: the studio agent's commands, run in the studio folder
   list                          the drawings: path, title, kind, threads waiting on their agents
-  new <title> [--path p] [--kind k] [--intention text]
+  new <title> --medium dapple|svg [--path p] [--kind k] [--intention text]
                                 make a drawing (path from the title unless given; folders are groups). Its
                                 intention is its first message: the drawing's own agent starts on it
   tell <path> <text>            ask a drawing's own agent for something (a new thread there)
@@ -217,7 +218,7 @@ export function runStudio(studio: string, argv: readonly string[]): string {
   const { values: v, positionals: a } = parseArgs({
     args: [...argv],
     allowPositionals: true,
-    options: { path: { type: "string" }, kind: { type: "string" }, intention: { type: "string" }, title: { type: "string" } },
+    options: { path: { type: "string" }, kind: { type: "string" }, medium: { type: "string" }, intention: { type: "string" }, title: { type: "string" } },
   });
   const [op, ...rest] = a;
   const need = (n: number, what: string): string[] => {
@@ -228,12 +229,13 @@ export function runStudio(studio: string, argv: readonly string[]): string {
     case "list": {
       const works = listWorks(studio);
       if (works.length === 0) return "no drawings yet";
-      return works.map((w) => `${w.path}  "${w.info.title}"  ${w.info.kind}${w.open > 0 ? `  ${w.open} waiting on its agent` : ""}`).join("\n");
+      return works.map((w) => `${w.path}  "${w.info.title}"  ${w.info.kind}, ${mediumOf(w.info)}${w.open > 0 ? `  ${w.open} waiting on its agent` : ""}`).join("\n");
     }
     case "new": {
       const title = need(1, "a title").join(" ");
       const path = v.path ?? freePath(studio, title);
-      newWork(studio, path, { title, ...(v.kind === undefined ? {} : { kind: v.kind }), ...(v.intention === undefined ? {} : { intention: v.intention }) });
+      if (v.medium === undefined || !(MEDIUMS as readonly string[]).includes(v.medium)) throw new WorkError(`new needs --medium ${MEDIUMS.join("|")}: a dapple sketch (it can move, take input, draw closer views) or one static SVG; it cannot change later`);
+      newWork(studio, path, { title, medium: v.medium as Medium, ...(v.kind === undefined ? {} : { kind: v.kind }), ...(v.intention === undefined ? {} : { intention: v.intention }) });
       return `made ${path}${v.intention === undefined ? "" : " (its agent starts on the intention)"}`;
     }
     case "tell": {

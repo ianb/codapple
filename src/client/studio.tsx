@@ -48,7 +48,10 @@ function Card({ w }: { w: StudioWork }): JSX.Element {
       <div class="title">{w.info.title}</div>
       <div class="meta">
         <span>{w.path}</span>
-        <span>{ago(w.changed)}</span>
+        <span>
+          {w.info.medium === "svg" && <span class="medium">SVG</span>}
+          {ago(w.changed)}
+        </span>
       </div>
       {/* Always the same height, so cards line up whether or not an agent is busy. */}
       <div class="status">{w.open > 0 ? <span class="busy">its agent has {w.open === 1 ? "a request" : `${w.open} requests`}</span> : w.waiting > 0 ? <span class="ready">{w.waiting === 1 ? "an answer" : `${w.waiting} answers`} for you</span> : " "}</div>
@@ -179,6 +182,7 @@ function Studio({ s }: { s: StudioState }): JSX.Element {
         <section class="kinds">
           <h2>Starting points</h2>
           <p class="note">What a new drawing can be: its size, and the paint layers you mark it with. Ask the studio agent what a kind starts from.</p>
+          <p class="note">Each drawing is also made as one of two mediums, for good: a <b>dapple sketch</b> (code: it can move, take clicks and draw more detail as you zoom in) or an <b>SVG</b> (one static illustration, sharp at any zoom). Say which when you ask for one.</p>
           <div class="kind-list">
             {s.kinds.map((k) => (
               <div key={k.id} class="kind">

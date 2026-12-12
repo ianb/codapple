@@ -18,7 +18,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Entry, Thread } from "../shared/journal.js";
 import { authorLine, lastAgent, openThreads, plainText, threads } from "../shared/journal.js";
-import { appendEntry, localDir, readJournal, SKETCH_FILE, studioOf } from "../node/work.js";
+import { appendEntry, localDir, readInfo, readJournal, studioOf } from "../node/work.js";
+import { drawingFile, mediumOf } from "../shared/work.js";
 import type { Logger } from "./log.js";
 import type { AgentModel } from "../shared/protocol.js";
 
@@ -99,13 +100,27 @@ export function captionSketch(current: string, text: string): string {
   return next;
 }
 
-export function defaultMockScript(t: Thread): MockStep[] {
+/** The same caption in an SVG drawing: a <text> line at the bottom, replaced on each request. */
+export function captionSvg(current: string, text: string): string {
+  const caption = `mock agent: ${text}`.slice(0, 120).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const line = `<text id="codapple-mock-caption" x="16" y="98%" font-family="sans-serif" font-size="16" fill="#5a1d1d">${caption}</text>`;
+  if (current.includes('id="codapple-mock-caption"')) return current.replace(/<text id="codapple-mock-caption"[\s\S]*?<\/text>/, line);
+  return current.replace(/<\/svg>\s*$/, `  ${line}\n</svg>\n`);
+}
+
+/** What the default mock captions: the thread's latest request. */
+function captionText(t: Thread): string {
   const last = [...t.messages].reverse().find((m) => m.by === "person");
-  const text = last === undefined ? t.title : plainText(last);
+  return last === undefined ? t.title : plainText(last);
+}
+const captionStep = (current: string, t: Thread): string => captionSketch(current, captionText(t));
+
+export function defaultMockScript(t: Thread): MockStep[] {
+  const text = captionText(t);
   return [
     { claim: true },
     { progress: `reading "${text.slice(0, 40)}"` },
-    { sketch: (current) => captionSketch(current, text) },
+    { sketch: captionStep },
     { done: `captioned the picture with "${text.slice(0, 60)}"` },
   ];
 }
@@ -131,8 +146,11 @@ function mockAgent(ctx: AgentContext): AgentAdapter {
       else if ("done" in step) args = ["done", t.id, step.done];
       else if ("decline" in step) args = ["decline", t.id, step.decline];
       else {
-        const path = join(ctx.dir, SKETCH_FILE);
-        writeFileSync(path, step.sketch(existsSync(path) ? readFileSync(path, "utf8") : "", t));
+        // The drawing's own file: a sketch, or an SVG (where the default caption step writes SVG).
+        const medium = mediumOf(readInfo(ctx.dir));
+        const path = join(ctx.dir, drawingFile(medium));
+        const current = existsSync(path) ? readFileSync(path, "utf8") : "";
+        writeFileSync(path, medium === "svg" && step.sketch === captionStep ? captionSvg(current, captionText(t)) : step.sketch(current, t));
         ctx.log.stream("agent", [{ at: new Date().toISOString(), adapter: "mock", thread: t.id, step: "sketch" }]);
         continue;
       }
@@ -163,6 +181,15 @@ function mockAgent(ctx: AgentContext): AgentAdapter {
 // --- claude -------------------------------------------------------------------
 
 const PROMPT = fileURLToPath(new URL("./agent-prompt.md", import.meta.url));
+/** The drawing agent's instructions for a work: the shared ones, with its medium's file and how to draw in it. */
+export function drawingPrompt(dir: string): string {
+  const medium = mediumOf(readInfo(dir));
+  const how = readFileSync(fileURLToPath(new URL(`./agent-prompt-${medium}.md`, import.meta.url)), "utf8").trim();
+  return readFileSync(PROMPT, "utf8")
+    .replaceAll("{{MEDIUM}}", medium === "svg" ? "a static SVG" : "a dapple sketch")
+    .replaceAll("{{FILE}}", `\`${drawingFile(medium)}\``)
+    .replaceAll("{{DRAWING}}", how);
+}
 export const STUDIO_PROMPT = fileURLToPath(new URL("./studio-prompt.md", import.meta.url));
 
 /** What a stream-json record says the agent is doing, in a few words, for the page's status line. */
@@ -210,7 +237,7 @@ function cliAgent(ctx: AgentContext, cli: AgentCli): AgentAdapter {
     const startedAt = new Date().toISOString();
     const session = existsSync(sessionFile) ? readFileSync(sessionFile, "utf8").trim() : "";
     // The standing instructions, then what is waiting now (a resumed session already knows the rest).
-    const prompt = `${readFileSync(ctx.prompt ?? PROMPT, "utf8")}\n\nWaiting for you now:\n${openThreads(all).map((t) => { const last = t.messages.at(-1)!; return `- ${t.id} (from the ${authorLine(last)}): ${plainText(last).slice(0, 200)}`; }).join("\n")}\n`;
+    const prompt = `${ctx.prompt === undefined ? drawingPrompt(ctx.dir) : readFileSync(ctx.prompt, "utf8")}\n\nWaiting for you now:\n${openThreads(all).map((t) => { const last = t.messages.at(-1)!; return `- ${t.id} (from the ${authorLine(last)}): ${plainText(last).slice(0, 200)}`; }).join("\n")}\n`;
     const env = { ...process.env, PATH: `${shimDir(ctx.dir)}:${process.env["PATH"] ?? ""}`, ...(cli.env?.() ?? {}) };
     ctx.log.info(`agent.${cli.name}-start`, { resume: session !== "" });
     ctx.status({ running: true, detail: `${cli.name} is working` });

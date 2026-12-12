@@ -11,12 +11,13 @@ the editor is not specific to maps.
 
 One picture is a **work**: a folder that is its own git repository. The page's
 server and the agent both act on it directly, on the same machine; each side
-renders the sketch locally with dapple.
+renders the drawing locally.
 
 ```
 my-map/
-  work.json          kind, title, intention (what the person set out to make), size
-  sketch-tea.ts      the agent's drawing: a dapple TEA sketch (and any files beside it)
+  work.json          kind, medium, title, intention (what the person set out to make), size
+  sketch-tea.ts      the agent's drawing, as a dapple TEA sketch (and any files beside it)
+    or drawing.svg   …or as one static SVG, by the drawing's medium
   journal.jsonl      the conversation, append-only
   assets/            pictures and recordings posted into the conversation
   .codapple/         logs, renders, caches (not in git)
@@ -29,6 +30,27 @@ the preview colours, a starter sketch, and guidance for the agent. A map has
 ocean under land, mountains, water and rivers; a picture has shapes and lines
 on a background. A work starts from a kind and an intention, which becomes
 the first message.
+
+### Mediums
+
+A drawing is made as one of two mediums, named when it is made (`init
+--medium`, `studio new --medium`) and kept in `work.json`; a work without
+one is a dapple sketch, as all were before. A **dapple** drawing is
+`sketch-tea.ts`: code, bundled for the page, that can move, take input and
+draw the view. An **svg** drawing is `drawing.svg`, one static file the
+agent edits by hand (`src/node/svg.ts`):
+
+- The page shows it as an `<img>` (served with a sandboxing CSP), so nothing
+  in it runs, and the browser redraws it sharp at any zoom.
+- The server checks it before showing it: well-formed XML, an `<svg>` root,
+  no `<script>`, nothing from the web. A bad edit leaves the last good one up.
+- `codapple render` rasterizes it in headless Chrome (no GPU), as an image,
+  in a child process (`codapple raster`); marks and `--view` are placed by
+  codapple around it. `resize` rewrites the root's width, height and viewBox.
+- The agent's instructions are shared, with a part per medium
+  (`agent-prompt-dapple.md`, `agent-prompt-svg.md`).
+
+The rest (the conversation, marks, paint, done, history) is the same for both.
 
 ### Paint is part of a message
 

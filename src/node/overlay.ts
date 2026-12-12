@@ -16,7 +16,7 @@ export function shownMarks(t: Thread): Shown[] {
 }
 
 /** A shape in a view's screen pixels, for drawing over a render of that view. */
-function onScreen(shape: Shape, v: SeenView): Shape {
+export function onScreen(shape: Shape, v: SeenView): Shape {
   const p = ([x, y]: Vec2): Vec2 => [(x - v.x) * v.scale, (y - v.y) * v.scale];
   switch (shape.kind) {
     case "point":
