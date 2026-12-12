@@ -184,6 +184,20 @@ test("render --view: a drawing that draws views renders the window asked for; an
   }
 });
 
+test("done refuses while a drawing sits inside this one, and says how to make one", () => {
+  const id = run(["tell", "make an SVG copy"]).trim();
+  run(["claim", id]);
+  execFileSync("sh", ["-c", "mkdir -p copy && echo '{}' > copy/work.json"], { cwd: work });
+  try {
+    const r = fail(["done", id, "made a copy"]);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /copy is a drawing inside this one .*codapple studio new/s);
+  } finally {
+    rmSync(join(work, "copy"), { recursive: true, force: true });
+  }
+  run(["release", id]);
+});
+
 test("strokes: a thread's strokes and labels in full, numbered as the person sees them", () => {
   const t = run(["tell", "a range [1]{paint mountains 36px 10,10 20,12 30,9} along here{/1}, called {label 25,5 The Teeth}, and not here {erase land 20px 50,50}"]).trim();
   const lines = run(["strokes", t]).trim().split("\n");

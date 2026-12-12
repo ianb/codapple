@@ -20,6 +20,7 @@ import { MarkupError, formatMessage, parseMarkup } from "../shared/markup.js";
 import { KINDS, kindOf } from "../shared/kinds.js";
 import {
   JOURNAL_FILE,
+  LOCAL_DIR,
   SKETCH_FILE,
   WorkError,
   appendEntry,
@@ -214,6 +215,21 @@ function read(dir: string, json: boolean): void {
 }
 
 const require = createRequire(import.meta.url);
+
+/** Folders inside a work that hold a work.json of their own (not under .codapple), relative to it. */
+export function nestedWorks(dir: string): string[] {
+  const found: string[] = [];
+  const walk = (at: string): void => {
+    for (const e of readdirSync(join(dir, at), { withFileTypes: true })) {
+      if (!e.isDirectory() || e.name === LOCAL_DIR || e.name === ".git" || e.name === "node_modules") continue;
+      const sub = at === "" ? e.name : `${at}/${e.name}`;
+      if (existsSync(join(dir, sub, "work.json"))) found.push(sub);
+      else walk(sub);
+    }
+  };
+  walk("");
+  return found;
+}
 
 /** The medium a new drawing is made as: it must be named, since it cannot change later. */
 export function needMedium(medium: string | undefined): Medium {
@@ -419,6 +435,9 @@ export async function main(argv: string[]): Promise<void> {
       const said = text.join(" ");
       parseMarkup(said, () => "check"); // a bad mark fails before anything is written
       const subject = commitSubject(said);
+      // A drawing inside this one would never be listed or served: refuse, and say how to make one.
+      const nested = nestedWorks(dir);
+      if (nested.length > 0) throw new UsageError(`${nested.join(", ")} ${nested.length === 1 ? "is a drawing" : "are drawings"} inside this one (a work.json), so ${t.id} is not done yet: drawings do not go inside drawings, and the studio never shows one there. Remove it, and make a new drawing with codapple studio new "Title" --medium dapple|svg --path <folder>/<name>, beside this one.`);
       // A drawing that does not build is not done.
       const check = render(dir);
       if (!check.ok) throw new UsageError(`the drawing does not render, so ${t.id} is not done yet:\n${check.output.split("\n").slice(-15).join("\n")}`);
