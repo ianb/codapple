@@ -163,9 +163,20 @@ function Stage({ m, d, shownMarks }: { m: Model; d: D; shownMarks: Shown[] }): J
     const r = ref.current!.getBoundingClientRect();
     return [e.clientX - r.left, e.clientY - r.top];
   };
+  // Where a hand press began, until it drags far enough to be a pan.
+  const handDown = useRef<[number, number] | null>(null);
   const pointer = (phase: "down" | "move" | "up") => (e: PointerEvent) => {
-    // Capturing would take the click from the drawing: the Use tool leaves the pointer to it (a middle-button pan still captures).
-    if (phase === "down" && (tool.mode !== "use" || e.button === 1)) (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    const hand = tool.mode === "pan" && e.button !== 1;
+    // The hand leaves the drawing's own controls to them.
+    if (hand && phase === "down" && (e.target as Element).closest?.(".sketch-host input, .sketch-host button, .sketch-host select, .sketch-host label, .sketch-host a") != null) return;
+    // Capturing would take the click from the drawing: the hand captures only once it drags (other tools at once).
+    if (phase === "down" && !hand) (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    if (phase === "down" && hand) handDown.current = [e.clientX, e.clientY];
+    if (phase === "up") handDown.current = null;
+    if (phase === "move" && hand && handDown.current !== null && Math.hypot(e.clientX - handDown.current[0], e.clientY - handDown.current[1]) > 4) {
+      (e.currentTarget as Element).setPointerCapture(e.pointerId);
+      handDown.current = null;
+    }
     const [x, y] = toStage(e);
     d({ type: "pointer", phase, x, y, t: now(), button: e.button, shift: e.shiftKey });
   };
@@ -202,9 +213,9 @@ function Stage({ m, d, shownMarks }: { m: Model; d: D; shownMarks: Shown[] }): J
   // Lit: the mark whose chip is hovered, or every mark of the hovered message.
   const isHot = (s: Shown): boolean => s.mark.id === m.hoverMark || s.mark.id === m.flashMark || (s.message !== null && s.message === m.hoverMessage);
   const anyHot = shownMarks.some(isHot);
-  const cursor = tool.mode === "pan" || g?.kind === "pan" ? "grab" : tool.mode === "label" ? "text" : tool.mode === "use" ? "default" : "crosshair";
+  const cursor = tool.mode === "pan" || g?.kind === "pan" ? "grab" : tool.mode === "label" ? "text" : "crosshair";
   return (
-    <div class={`stage ${past !== null ? "past" : ""} ${tool.mode === "use" && past === null ? "use" : ""}`} ref={ref} style={{ cursor: past !== null ? "default" : cursor }} onPointerDown={pointer("down")} onPointerMove={pointer("move")} onPointerUp={pointer("up")} onPointerLeave={() => d({ type: "pointer", phase: "leave", x: 0, y: 0, t: now() })}>
+    <div class={`stage ${past !== null ? "past" : ""} ${tool.mode === "pan" && past === null ? "use" : ""}`} ref={ref} style={{ cursor: past !== null ? "default" : cursor }} onPointerDown={pointer("down")} onPointerMove={pointer("move")} onPointerUp={pointer("up")} onPointerLeave={() => d({ type: "pointer", phase: "leave", x: 0, y: 0, t: now() })}>
       <div class="sheet" style={{ width: `${info.width}px`, height: `${info.height}px`, transform: `translate(${m.view.x}px, ${m.view.y}px) scale(${scale})` }}>
         <div class="base" style={{ background: kind.base.color }} />
         {m.layersShown.render && shownSketch !== "" && <SketchHost version={shownSketch} width={info.width} height={info.height} d={d} />}
@@ -366,8 +377,7 @@ function Toolbar({ m, d }: { m: Model; d: D }): JSX.Element {
         {btn({ mode: "label" }, <><span class="glyph">A</span>Label</>, "Name a place")}
       </div>
       <div class="group">
-        {btn({ mode: "use" }, <><span class="glyph">↖</span>Use</>, "Use the drawing: clicks go to it (its switches and controls), not into your message")}
-        {btn({ mode: "pan" }, <><span class="glyph">✋</span>Pan</>, "Pan (or scroll; pinch or ⌘-scroll to zoom)")}
+        {btn({ mode: "pan" }, <><span class="glyph">✋</span>Pan &amp; use</>, "Drag to pan (or scroll; pinch or ⌘-scroll to zoom). A click goes to the drawing: its switches and controls")}
         <div class="row">
           <button class="tool icon" title="Undo, in your message: typing, strokes, marks (⌘Z)" disabled={m.undo.length === 0} onClick={() => d({ type: "undo" })}>
             <Icon name="undo" />

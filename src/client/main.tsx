@@ -31,7 +31,9 @@ function restored(model: Model): Model {
   try {
     const kept = JSON.parse(saved) as Partial<Model>;
     // Fields added since the state was saved take their defaults.
-    return { ...model, ...kept, composer: { ...EMPTY_COMPOSER, ...kept.composer } };
+    // The Use tool became the hand (Pan).
+    const tool = (kept.tool as { mode: string } | undefined)?.mode === "use" ? { mode: "pan" as const } : kept.tool;
+    return { ...model, ...kept, ...(tool === undefined ? {} : { tool }), composer: { ...EMPTY_COMPOSER, ...kept.composer } };
   } catch {
     return model;
   }
