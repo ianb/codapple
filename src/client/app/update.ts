@@ -3,7 +3,7 @@
 // come from the session and a counter), so a page's log replays to the same
 // state in Node and in a browser.
 import type { Mark, Shape, Vec2 } from "../../shared/journal.js";
-import { CHAT_THREAD } from "../../shared/journal.js";
+import { CHAT_THREAD, shapeCenter } from "../../shared/journal.js";
 import { KINDS } from "../../shared/kinds.js";
 import type { SketchState, TranscribeResult, WorkSnapshot } from "../../shared/protocol.js";
 import type { Stroke } from "../../shared/work.js";
@@ -84,7 +84,10 @@ function addMarkTo(m: Model, shape: Shape, t: number, end?: number): Result {
   const [id, m2] = fresh(m, "k");
   const c = m2.composer;
   const r = c.recording;
-  const mark: Mark = { id, shape, ...(r !== null ? { t: Math.max(0, t - r.startedAt), ...(end === undefined ? {} : { end: Math.max(0, end - r.startedAt) }) } : {}) };
+  // A point is a moment (when it was let go), not a span; strokes, paths and arrows last from press to release.
+  const moment = shape.kind === "point" && end !== undefined ? end : t;
+  const until = shape.kind === "point" ? undefined : end;
+  const mark: Mark = { id, shape, ...(r !== null ? { t: Math.max(0, moment - r.startedAt), ...(until === undefined ? {} : { end: Math.max(0, until - r.startedAt) }) } : {}) };
   if (c.recording !== null) return [{ ...m2, composer: { ...c, marks: [...c.marks, mark] } }, []];
   // Typed: the mark goes where the caret is (at the end when there is none), and the caret follows it.
   const at = c.caret !== null && c.caret.index < c.segments.length ? c.caret : null;
@@ -270,7 +273,12 @@ export function update(m: Model, msg: Msg): Result {
       return [{ ...m, composer: { ...m.composer, thread: msg.thread }, focus: msg.thread ?? m.focus }, []];
     case "send": {
       const c = m.composer;
-      if (c.recording !== null) return [m, []];
+      // While talking: stop, and send once the words are in.
+      if (c.recording !== null) {
+        if (c.recording.sendWhenReady === true) return [m, []];
+        const marked = { ...m, composer: { ...c, recording: { ...c.recording, sendWhenReady: true } } };
+        return c.recording.state === "recording" ? update(marked, { type: "voiceStop", t: msg.t ?? c.recording.startedAt }) : [marked, []];
+      }
       // Line breaks inside the message are kept; whitespace at its two ends is not (a text box leaves a trailing newline).
       const raw = composerParts(c);
       const parts = raw
@@ -297,6 +305,17 @@ export function update(m: Model, msg: Msg): Result {
       const thread = msg.panel === "chat" ? CHAT_THREAD : m.focus === CHAT_THREAD ? null : m.focus;
       return [{ ...m, panel: msg.panel, focus: msg.panel === "chat" ? CHAT_THREAD : thread, composer: { ...m.composer, thread } }, []];
     }
+    case "showMark": {
+      // Pan so the mark sits near the middle (the zoom stays), and light it for a moment.
+      const lit = { ...m, flashMark: msg.mark, hoverMark: null };
+      if (m.stage === null) return [lit, [{ type: "later", ms: 1600, msg: { type: "flashEnd", mark: msg.mark } }]];
+      const [cx, cy] = shapeCenter(msg.shape);
+      const s = m.view.scale;
+      const view = clampView(m, { scale: s, x: m.stage.width / 2 - cx * s, y: m.stage.height / 2 - cy * s });
+      return [{ ...lit, view, fitted: false }, [{ type: "later", ms: 1600, msg: { type: "flashEnd", mark: msg.mark } }]];
+    }
+    case "flashEnd":
+      return m.flashMark === msg.mark ? [{ ...m, flashMark: null }, []] : [m, []];
     case "chooseModel": {
       // Shown at once; the server's agent status confirms it.
       const [id, m2] = fresh(m, "req");
@@ -382,7 +401,7 @@ export function update(m: Model, msg: Msg): Result {
         return [m, []];
       }
       // Enter sends the message from anywhere but a text field (those handle their own Enter).
-      if (msg.key === "Enter" && !msg.meta && !msg.shift && m.past === null) return update(m, { type: "send" });
+      if (msg.key === "Enter" && !msg.meta && !msg.shift && m.past === null) return update(m, { type: "send", ...(msg.t === undefined ? {} : { t: msg.t }) });
       if (msg.key === "ArrowLeft") return update(m, { type: "historyStep", delta: 1 });
       if (msg.key === "ArrowRight" && m.past !== null) return update(m, { type: "historyStep", delta: -1 });
       if (msg.meta && msg.key.toLowerCase() === "z") return update(m, { type: msg.shift ? "redo" : "undo" });
@@ -407,7 +426,13 @@ export function update(m: Model, msg: Msg): Result {
           return [{ ...back, toast: `message not sent (${text})${empty ? "; it is back in the box" : ""}` }, [clear]];
         }
         const failed = kind === "transcribe" ? withLiveText(base) : base;
-        return [{ ...failed, toast: `${kind ?? "request"}: ${text}` }, [clear]];
+        const toasted = { ...failed, toast: `${kind ?? "request"}: ${text}` };
+        // Send was pressed while talking: the live words go instead.
+        if (kind === "transcribe" && base.composer.recording?.sendWhenReady === true) {
+          const [sent, fx] = update(toasted, { type: "send" });
+          return [sent, [clear, ...fx]];
+        }
+        return [toasted, [clear]];
       }
       switch (kind) {
         case "message": {
@@ -415,8 +440,11 @@ export function update(m: Model, msg: Msg): Result {
           const thread = (msg.data as { thread: string }).thread;
           return [{ ...base, focus: base.panel === "chat" ? base.focus : thread }, []];
         }
-        case "transcribe":
-          return [transcribed(base, msg.data as TranscribeResult), [{ type: "focusComposer" }]];
+        case "transcribe": {
+          const pressed = base.composer.recording?.sendWhenReady === true;
+          const next = transcribed(base, msg.data as TranscribeResult);
+          return pressed ? update(next, { type: "send" }) : [next, [{ type: "focusComposer" }]];
+        }
         case "at": {
           const d = msg.data as { entries: WorkSnapshot["entries"]; sketch: SketchState | null };
           // A late answer for a commit stepped past is dropped.

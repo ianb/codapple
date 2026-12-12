@@ -50,6 +50,15 @@ export type Shape =
   /** A name to letter on the picture at a place ("call this Varrow"). */
   | { kind: "label"; at: Vec2; text: string };
 
+/** Where a mark is, as one point: its place, or the middle of its points' bounds. */
+export function shapeCenter(s: Shape): Vec2 {
+  const pts = s.kind === "point" || s.kind === "label" ? [s.at] : s.kind === "arrow" ? [s.from, s.to] : s.points;
+  if (pts.length === 0) return [0, 0];
+  const xs = pts.map((p) => p[0]);
+  const ys = pts.map((p) => p[1]);
+  return [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
+}
+
 /**
  * A mark: a shape, and, while it waits in a recording, when it was made: `t`
  * when the gesture began and `end` when it ended (ms from the recording's

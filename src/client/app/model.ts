@@ -31,6 +31,8 @@ export type Recording = {
   durationMs?: number;
   /** The tool before talking began, when talking changed it (a label or pan tool points while talking; paint and point tools stay). */
   toolBefore?: Tool;
+  /** Send pressed while talking: the message goes as soon as its words are in. */
+  sendWhenReady?: boolean;
 };
 
 export type Composer = {
@@ -80,6 +82,8 @@ export type Model = {
   /** Where the pointer is, in work units, for the brush outline. */
   hover: Vec2 | null;
   view: View;
+  /** A mark lit up for a moment after its chip was clicked. */
+  flashMark: string | null;
   /** The stage's size in screen px, reported by the view; the view is fitted to it until the person pans or zooms. */
   stage: { width: number; height: number } | null;
   fitted: boolean;
@@ -144,11 +148,15 @@ export type Msg =
   | { type: "composeText"; index: number; text: string }
   | { type: "composeRemoveMark"; mark: string }
   | { type: "composeThread"; thread: string | null }
-  | { type: "send" }
+  /** `t`: the page clock when pressed (ends a recording at that moment). */
+  | { type: "send"; t?: number }
   | { type: "focus"; thread: string | null }
   | { type: "panel"; panel: "threads" | "chat" }
   /** Choose the model this drawing's agent runs on ("" for the engine's default). */
   | { type: "chooseModel"; model: string }
+  /** A mark's chip in the conversation was clicked: light it up and bring it near the middle of the view. */
+  | { type: "showMark"; mark: string; shape: Shape }
+  | { type: "flashEnd"; mark: string }
   | { type: "composeCaret"; index: number; offset: number }
   | { type: "sketchRun"; version: string; ok: boolean; error?: string }
   /** accept a done thread; close any thread the person no longer wants. */
@@ -170,7 +178,7 @@ export type Msg =
   | { type: "historyAt"; sha: string | null }
   /** One commit older (+1) or newer (-1); from now, older steps into history. Newer than the newest stays: back to now is its own act. */
   | { type: "historyStep"; delta: 1 | -1 }
-  | { type: "key"; key: string; meta: boolean; shift: boolean }
+  | { type: "key"; key: string; meta: boolean; shift: boolean; t?: number }
   | { type: "reply"; id: string; ok: boolean; data: unknown }
   | { type: "toast"; text: string | null };
 
@@ -204,6 +212,7 @@ export function initModel(flags: Flags): Model {
     gesture: null,
     hover: null,
     view: { x: 0, y: 0, scale: 1 },
+    flashMark: null,
     stage: null,
     fitted: true,
     layersShown: { paint: 0.6, render: true },

@@ -531,3 +531,40 @@ test("a message's marks: hovering it, and showing or hiding them, are page state
   assert.deepEqual(m.markToggles, { e1: false });
   assert.equal(m.hoverMessage, null);
 });
+
+test("voice: a point is the moment it was let go, with no span", () => {
+  const a = fold(plain(), [{ type: "voiceStart", t: 1000 }, markTool("point"), ptr("down", 1, 1, 1200), ptr("up", 1, 1, 1900)]);
+  assert.equal(a.m.composer.marks[0]!.t, 900);
+  assert.equal(a.m.composer.marks[0]!.end, undefined);
+});
+
+test("voice: send while talking stops the mic, then sends once the words are in", () => {
+  const a = fold(plain(), [{ type: "voiceStart", t: 1000 }, markTool("point"), ptr("down", 40, 50, 2500), ptr("up", 40, 50, 2500), { type: "send", t: 4000 }]);
+  assert.equal(a.m.composer.recording?.state, "transcribing");
+  assert.equal(a.m.composer.recording?.durationMs, 3000);
+  assert.deepEqual(http(a.fx), []);
+  // Pressing again while it transcribes does nothing more.
+  assert.deepEqual(fold(a.m, [{ type: "send", t: 4100 }]).fx, []);
+  const up = a.fx.find((e) => e.type === "upload") as Extract<Effect, { type: "upload" }>;
+  const b = fold(a.m, [{ type: "reply", id: up.id, ok: true, data: { text: "", words: [{ text: "here", start: 1000, end: 1400 }], stt: "whisper", audio: "assets/a.webm" } }]);
+  const posts = http(b.fx);
+  assert.equal(posts.length, 1);
+  assert.deepEqual((posts[0]!.body as { parts: unknown[] }).parts, [{ text: "here" }, { mark: "k-s-0" }]);
+  assert.equal(b.m.composer.recording, null);
+});
+
+test("voice: when transcription fails after send, the live words go", () => {
+  const a = fold(plain(), [{ type: "voiceStart", t: 1000 }, { type: "voiceLive", final: "a hill", interim: "" }, { type: "send", t: 3000 }]);
+  const up = a.fx.find((e) => e.type === "upload") as Extract<Effect, { type: "upload" }>;
+  const b = fold(a.m, [{ type: "reply", id: up.id, ok: false, error: "boom" }]);
+  assert.equal(http(b.fx).length, 1);
+});
+
+test("clicking a mark's chip pans it toward the middle and lights it for a moment", () => {
+  const a = fold(plain(), [{ type: "showMark", mark: "k-9", shape: { kind: "point", at: [900, 700] } }]);
+  assert.equal(a.m.flashMark, "k-9");
+  // Stage 1000x800 at scale 1: the point would sit at the middle, as far as the picture's edges allow.
+  assert.ok(a.m.view.x < 0 && a.m.view.y < 0, JSON.stringify(a.m.view));
+  const b = fold(a.m, [{ type: "flashEnd", mark: "k-9" }]);
+  assert.equal(b.m.flashMark, null);
+});

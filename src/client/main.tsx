@@ -137,7 +137,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && target.tagName === "BUTTON") e.preventDefault();
   // ⌘Z is the message's undo, never the browser's.
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") e.preventDefault();
-  app.dispatch({ type: "key", key: e.key, meta: e.metaKey || e.ctrlKey, shift: e.shiftKey });
+  app.dispatch({ type: "key", key: e.key, meta: e.metaKey || e.ctrlKey, shift: e.shiftKey, t: performance.now() });
 });
 
 function connect(): void {

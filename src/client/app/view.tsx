@@ -6,7 +6,7 @@ import { Fragment } from "preact";
 import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import type { AgentEntry, Entry, Mark, MessageEntry, Part, Shape, Thread, Vec2 } from "../../shared/journal.js";
 import { markdown } from "./markdown.js";
-import { author, CHAT_THREAD, conversation, markNumbers, threads as foldThreads } from "../../shared/journal.js";
+import { author, CHAT_THREAD, conversation, markNumbers, shapeCenter, threads as foldThreads } from "../../shared/journal.js";
 import type { LayerDef } from "../../shared/kinds.js";
 import type { Stroke } from "../../shared/work.js";
 import type { Dispatch } from "../tea.js";
@@ -27,7 +27,10 @@ const AGENT_MARK_COLOR = "#1c7ed6";
 
 /** The composer's marks, numbered after `start` (the marks already in the thread it replies to). */
 function composerMarkNumbers(m: Model, start: number): Map<string, number> {
-  return markNumbers([{ parts: m.composer.segments.map((s) => ("mark" in s ? { mark: s.mark } : { text: "" })), marks: m.composer.marks }], start);
+  const placed = m.composer.segments.flatMap((s) => ("mark" in s ? [s.mark] : []));
+  // Marks made while talking are placed among the words only when the transcript comes: until then they follow, in the order made.
+  const waiting = m.composer.marks.filter((k) => !placed.includes(k.id)).map((k) => k.id);
+  return markNumbers([{ parts: [...placed, ...waiting].map((mark) => ({ mark })), marks: m.composer.marks }], start);
 }
 
 /** What a mark's chip says: its shape, or for a stroke painted while talking, its layer. */
@@ -196,7 +199,7 @@ function Stage({ m, d, shownMarks }: { m: Model; d: D; shownMarks: Shown[] }): J
     ...(g?.kind === "paint" && g.layer === layer ? [g.stroke] : []),
   ];
   // Lit: the mark whose chip is hovered, or every mark of the hovered message.
-  const isHot = (s: Shown): boolean => s.mark.id === m.hoverMark || (s.message !== null && s.message === m.hoverMessage);
+  const isHot = (s: Shown): boolean => s.mark.id === m.hoverMark || s.mark.id === m.flashMark || (s.message !== null && s.message === m.hoverMessage);
   const anyHot = shownMarks.some(isHot);
   const cursor = tool.mode === "pan" || g?.kind === "pan" ? "grab" : tool.mode === "label" ? "text" : "crosshair";
   return (
@@ -235,6 +238,9 @@ function Stage({ m, d, shownMarks }: { m: Model; d: D; shownMarks: Shown[] }): J
             {shownMarks.map((s) => (
               <g key={s.mark.id} class={`mark ${isHot(s) ? "hot" : ""} ${s.sent ? "sent" : ""}`}>
                 {shapeEl(s.mark.shape, s.color, String(s.n), s.mark.id, scale)}
+                {/* Its chip was clicked: rings that pulse out from it, so the eye finds it. */}
+                {s.mark.id === m.flashMark &&
+                  [0, 1].map((i) => <circle key={`${m.flashMark}-${i}`} class={`flash-ring ring-${i}`} cx={shapeCenter(s.mark.shape)[0]} cy={shapeCenter(s.mark.shape)[1]} r={18 / scale} fill="none" stroke={s.color} stroke-width={3 / scale} />)}
               </g>
             ))}
           </g>
@@ -416,7 +422,7 @@ function MessageView({ msg, focus, d, numbers, hover, shown }: { msg: MessageEnt
           if ("mark" in p) {
             const mark = msg.marks.find((k) => k.id === p.mark);
             return (
-              <span key={i} class={`chip ${focus ? "lit" : ""} ${hover === p.mark ? "hot" : ""}`} title={mark?.shape.kind} onClick={() => d({ type: "focus", thread: msg.thread })} onMouseEnter={() => d({ type: "hoverMark", mark: p.mark })} onMouseLeave={() => d({ type: "hoverMark", mark: null })}>
+              <span key={i} class={`chip ${focus ? "lit" : ""} ${hover === p.mark ? "hot" : ""}`} title={mark?.shape.kind} onClick={() => mark !== undefined && d({ type: "showMark", mark: p.mark, shape: mark.shape })} onMouseEnter={() => d({ type: "hoverMark", mark: p.mark })} onMouseLeave={() => d({ type: "hoverMark", mark: null })}>
                 {numbers.get(p.mark)} {chipName(mark?.shape)}
               </span>
             );
@@ -466,7 +472,7 @@ function Composer({ m, d }: { m: Model; d: D }): JSX.Element {
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
-                  d({ type: "send" });
+                  d({ type: "send", t: now() });
                 }
                 // One undo for the whole message, text and marks: not the browser's, which knows only this span's text.
                 if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
@@ -522,8 +528,9 @@ function Composer({ m, d }: { m: Model; d: D }): JSX.Element {
             </button>
           </>
         ) : null}
-        <button class="send" disabled={rec !== null} onClick={() => d({ type: "send" })}>
-          send
+        {/* While talking, send stops the mic and sends once the words are in. */}
+        <button class="send" disabled={rec?.sendWhenReady === true} onClick={() => d({ type: "send", t: now() })}>
+          {rec?.sendWhenReady === true ? "sending…" : "send"}
         </button>
       </div>
     </div>
@@ -692,7 +699,7 @@ export function view(m: Model, d: D): JSX.Element {
   // Sent messages' marks: the latest exchange, those the person chose to show, and the hovered message's.
   const latest = latestExchange(focused?.messages ?? []);
   for (const msg of focused?.messages ?? []) {
-    const hovered = m.hoverMessage === msg.id || msg.marks.some((k) => k.id === m.hoverMark);
+    const hovered = m.hoverMessage === msg.id || msg.marks.some((k) => k.id === m.hoverMark || k.id === m.flashMark);
     if (!hovered && !marksShown(m, msg, latest)) continue;
     for (const k of msg.marks) shown.push({ mark: k, n: threadNumbers.get(k.id) ?? 0, color: msg.by === "agent" ? AGENT_MARK_COLOR : MARK_COLOR, sent: true, message: msg.id });
   }

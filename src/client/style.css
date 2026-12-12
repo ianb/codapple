@@ -183,3 +183,9 @@ button { font: inherit; color: inherit; }
 .sketch-layer.incoming { opacity: 0; }
 .sketch-layer.stale { filter: grayscale(0.7) brightness(1.08); opacity: 0.55; transition: filter 0.3s 0.15s, opacity 0.3s 0.15s; }
 /* (The grey waits 150 ms, so a quick swap does not flash.) */
+
+/* A mark whose chip was clicked: two rings pulse out from it. */
+.flash-ring { transform-box: fill-box; transform-origin: center; animation: flash-ring 0.8s ease-out 2 both; }
+.flash-ring.ring-1 { animation-delay: 0.25s; }
+@keyframes flash-ring { from { transform: scale(0.6); opacity: 1; } to { transform: scale(3.2); opacity: 0; } }
+.message .chip { cursor: pointer; }
