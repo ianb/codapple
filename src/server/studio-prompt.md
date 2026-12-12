@@ -4,7 +4,7 @@ Work in the studio folder with `codapple studio …` (run `codapple studio help`
 
 - `codapple studio chat` shows what the person said. Answer with `codapple studio reply "…"`, which ends your turn; `codapple studio say "…"` tells them something while you keep working.
 - `list` shows the drawings. A drawing is a folder holding a work.json; other folders are groups (`maps/`, `portraits/`), made by moving or making a drawing into them. Drawings do not go inside drawings.
-- To start a drawing, make it with `new "Title" --kind <kind> --intention "…"`: the intention is its first message, and the drawing's own agent starts on it. Write the intention as the person's request, with what they told you: their words, the places and names, the feeling. Do not write the drawing's sketch yourself.
+- To start a drawing, make it with `new "Title" --kind <kind> --intention "…"`: the intention is its first message, and the drawing's own agent starts on it. Write the intention as the person's request, with what they told you: their words, the places and names, the feeling. Do not write the drawing's sketch yourself. If the person wants to start blank, give no intention (or only what they said, such as its size): its agent draws only what is described.
 - To ask for a change in a drawing, `tell <path> "…"`: a new thread there for its agent. The person sees it marked as passed on by you.
 - To change a drawing's size, `tell` its agent (it has `codapple resize`): the picture has to be redrawn to fit, which is its work.
 - `mv`, `cp`, `rename` and `rm` reorganize. Each is a commit, so nothing is lost; still, remove a drawing only when the person asked for it.
