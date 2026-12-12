@@ -11,7 +11,7 @@ import { createRequire } from "node:module";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import type { Action, MessageEntry, Thread, Who } from "../shared/journal.js";
-import { author, CHAT_THREAD, JournalError, markNumbers, openThreads, replyAction, transition } from "../shared/journal.js";
+import { author, authorLine, CHAT_THREAD, JournalError, markNumbers, openThreads, replyAction, transition } from "../shared/journal.js";
 import { MarkupError, formatMessage, parseMarkup } from "../shared/markup.js";
 import { KINDS, kindOf } from "../shared/kinds.js";
 import {
@@ -106,14 +106,20 @@ export function commitSubject(text: string): string {
 
 function threadLine(t: Thread): string {
   const last = t.messages.at(-1);
-  return JSON.stringify({ thread: t.id, state: t.state, title: t.title, ...(last ? { last: { by: author(last), text: formatMessage(last) } } : {}) });
+  return JSON.stringify({ thread: t.id, state: t.state, title: t.title, ...(last ? { last: { by: authorLine(last), text: formatMessage(last), ...(last.speech !== undefined && last.speech.stt !== "live" ? { heardLive: last.speech.live } : {}) } } : {}) });
+}
+
+/** For a spoken message: the browser's live transcript, a second hearing of the same words (where it differs, one of them misheard). */
+function heardLive(m: MessageEntry): string {
+  if (m.speech === undefined || m.speech.stt === "live" || m.speech.live.trim() === "") return "";
+  return `\n      (the browser's live transcript heard: "${m.speech.live.trim()}")`;
 }
 
 function printThread(t: Thread, full: boolean): void {
   console.log(`\n${t.id} [${t.state}] ${t.title}`);
   const numbers = markNumbers(t.messages);
   const events = [
-    ...t.messages.map((m) => ({ at: m.at, line: `  ${author(m)}: ${formatMessage(m, { full, numbers })}${m.speech ? ` (spoken; ${m.speech.stt})` : ""}` })),
+    ...t.messages.map((m) => ({ at: m.at, line: `  ${authorLine(m)}: ${formatMessage(m, { full, numbers })}${heardLive(m)}` })),
     ...t.states.map((s) => ({ at: s.at, line: `  - ${s.by} ${s.action} -> ${s.to}${s.note ? `: ${s.note}` : ""}${s.commit ? ` @${s.commit.slice(0, 7)}` : ""}` })),
   ].sort((a, b) => a.at.localeCompare(b.at));
   for (const e of events) console.log(e.line);

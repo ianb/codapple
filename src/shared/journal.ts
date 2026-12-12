@@ -18,6 +18,18 @@ export function author(m: Pick<MessageEntry, "by" | "via">): "person" | "agent" 
   return m.via === "studio" ? "studio agent, for the person" : "person";
 }
 
+/**
+ * Who a message is from and how it came to be text, for an agent: a spoken
+ * message is a transcript (by a model, with its punctuation), not words the
+ * person wrote.
+ */
+export function authorLine(m: Pick<MessageEntry, "by" | "via" | "speech">): string {
+  const who = author(m);
+  if (m.speech === undefined) return who;
+  const by = m.speech.stt === "live" ? "the browser's live speech recognition" : m.speech.stt;
+  return `${who}, spoken (transcribed by ${by}; wording may be misheard, punctuation added by the transcriber)`;
+}
+
 /** The general chat: one long-lived thread for talk that is not about a place. */
 export const CHAT_THREAD = "chat";
 export type Vec2 = [number, number];

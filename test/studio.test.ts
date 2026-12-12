@@ -6,9 +6,9 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { codeAt, commitPaths, headCommit, history, initStudio, initWork, readInfo } from "../src/node/work.js";
+import { appendEntry, codeAt, commitPaths, headCommit, history, initStudio, initWork, readInfo } from "../src/node/work.js";
 import { listWorks, runStudio } from "../src/node/studio.js";
-import { author } from "../src/shared/journal.js";
+import { author, authorLine } from "../src/shared/journal.js";
 import { serveStudio } from "../src/server/main.js";
 
 const studio = (): string => initStudio(mkdtempSync(join(tmpdir(), "studio-")), "Mine");
@@ -90,4 +90,13 @@ test("who a message is from: the studio agent's words for the person are labelle
   assert.equal(author({ by: "person" }), "person");
   assert.equal(author({ by: "agent" }), "agent");
   assert.equal(author({ by: "person", via: "studio" }), "studio agent, for the person");
+});
+
+test("a spoken message reaches the agent as a transcript, with the live transcript beside it", () => {
+  const dir = initWork(mkdtempSync(join(tmpdir(), "spoken-")), { kind: "map", title: "S", intention: "", width: 1200, height: 860 });
+  appendEntry(dir, { type: "message", id: "m-1", thread: "t-1", by: "person", parts: [{ text: "Put a pier by Barrow." }], marks: [], speech: { live: "put a peer by varrow", stt: "parakeet" } });
+  const shown = execFileSync(process.execPath, [join(import.meta.dirname, "..", "bin", "codapple.js"), "log"], { cwd: dir, encoding: "utf8" });
+  assert.match(shown, /person, spoken \(transcribed by parakeet; wording may be misheard, punctuation added by the transcriber\): Put a pier by Barrow\./);
+  assert.match(shown, /live transcript heard: "put a peer by varrow"/);
+  assert.equal(authorLine({ by: "person" }), "person");
 });

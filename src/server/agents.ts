@@ -16,7 +16,7 @@ import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Entry, Thread } from "../shared/journal.js";
-import { author, openThreads, plainText, threads } from "../shared/journal.js";
+import { authorLine, openThreads, plainText, threads } from "../shared/journal.js";
 import { appendEntry, localDir, readJournal, SKETCH_FILE, studioOf } from "../node/work.js";
 import type { Logger } from "./log.js";
 
@@ -208,7 +208,7 @@ function cliAgent(ctx: AgentContext, cli: AgentCli): AgentAdapter {
     const startedAt = new Date().toISOString();
     const session = existsSync(sessionFile) ? readFileSync(sessionFile, "utf8").trim() : "";
     // The standing instructions, then what is waiting now (a resumed session already knows the rest).
-    const prompt = `${readFileSync(ctx.prompt ?? PROMPT, "utf8")}\n\nWaiting for you now:\n${openThreads(all).map((t) => { const last = t.messages.at(-1)!; return `- ${t.id} (from the ${author(last)}): ${plainText(last).slice(0, 200)}`; }).join("\n")}\n`;
+    const prompt = `${readFileSync(ctx.prompt ?? PROMPT, "utf8")}\n\nWaiting for you now:\n${openThreads(all).map((t) => { const last = t.messages.at(-1)!; return `- ${t.id} (from the ${authorLine(last)}): ${plainText(last).slice(0, 200)}`; }).join("\n")}\n`;
     const env = { ...process.env, PATH: `${shimDir(ctx.dir)}:${process.env["PATH"] ?? ""}`, ...(cli.env?.() ?? {}) };
     ctx.log.info(`agent.${cli.name}-start`, { resume: session !== "" });
     ctx.status({ running: true, detail: `${cli.name} is working` });

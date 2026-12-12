@@ -399,7 +399,12 @@ function MessageView({ msg, focus, d, numbers, hover, shown }: { msg: MessageEnt
             <Eye open={shown} />
           </button>
         )}
-        {msg.speech !== undefined && <span class="spoken" title={`live: ${msg.speech.live}`}> 🎙 {msg.speech.stt}</span>}
+        {/* Spoken: the words are a transcript (a model's hearing, its punctuation), not typed. */}
+        {msg.speech !== undefined && (
+          <span class="spoken-tag" title={`Transcribed by ${msg.speech.stt === "live" ? "the browser's live speech recognition" : msg.speech.stt}; its punctuation, not yours. The live transcript heard: “${msg.speech.live}”`}>
+            spoken · transcribed
+          </span>
+        )}
       </div>
       <div class="body">
         {msg.parts.map((p, i) => {
