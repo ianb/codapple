@@ -90,7 +90,11 @@ draws the view itself, for more detail closer in: its canvas is the stage,
 the page sets `view` to "x y scale" as the view moves and clips it to the
 work's edges (`src/client/app/sketch-host.tsx`), and a change in the stage's
 size mounts it again. "" is the whole work at its size, as `done` renders it.
-Experimental: every pan redraws the drawing.
+It is told the view only once the view holds still (180 ms): while the person
+pans or zooms, its last drawing is slid and scaled to follow, over a second
+copy of the drawing that draws the whole work once and zooms like a picture,
+so what the slide uncovers is not blank. A redraw per movement made a busy
+map stutter.
 
 ### Voice
 

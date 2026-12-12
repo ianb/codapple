@@ -22,10 +22,41 @@ import type { SeenView } from "../../shared/journal.js";
 import { at } from "../base.js";
 
 /** `aware`: it draws the view, mounted at `size` (the stage's "WxH"); `wants`: its module declares `view`, so it should, once the stage has a size. */
-type Layer = { el: HTMLDivElement; mounted: ReturnType<typeof mountSketch> | null; aware: boolean; wants: boolean; size: string };
+/** One dapple figure, in an element of its own. */
+type Fig = { el: HTMLDivElement; mounted: ReturnType<typeof mountSketch> | null };
+
+/**
+ * One build of the drawing. A picture is one figure at the work's size. A
+ * view-drawing build (`aware`) is two: `under`, the whole work drawn once at
+ * its size and zoomed like a picture, and `over`, the stage-sized figure that
+ * draws the view, last drawn at `drawn`. While the view moves, `over` is slid
+ * and scaled from `drawn` (cheap, briefly soft) with `under` filling what it
+ * uncovers; once the view holds still, `over` is told it and draws it sharp.
+ * `wants`: the module declares `view`; `size`: the stage's "WxH" `over` was made at.
+ */
+type Layer = {
+  el: HTMLDivElement;
+  under: Fig | null;
+  over: Fig | null;
+  aware: boolean;
+  wants: boolean;
+  size: string;
+  drawn: SeenView | null;
+  timer: ReturnType<typeof setTimeout> | undefined;
+  /** Counts requests to draw a view; a later one supersedes an earlier one still landing. */
+  asked: number;
+};
+
+const figures = (l: Layer): Fig[] => [l.under, l.over].filter((f): f is Fig => f !== null);
+const disposeLayer = (l: Layer): void => {
+  clearTimeout(l.timer);
+  for (const f of figures(l)) f.mounted?.dispose();
+  l.el.remove();
+};
 
 /** Two animation frames: time for a figure that has started to put its first frame on screen. */
 const painted = (): Promise<void> => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+const frame = (): Promise<void> => new Promise((done) => requestAnimationFrame(() => done()));
 
 /** Whether a sketch module draws the view itself: it declares a text param `view`. */
 export function drawsView(module: unknown): boolean {
@@ -35,6 +66,8 @@ export function drawsView(module: unknown): boolean {
 
 /** How long the stage's size must hold still before a view-drawing figure is remounted at it. */
 const RESIZE_SETTLE_MS = 250;
+/** How long the view must hold still before a view-drawing figure is asked to draw it. */
+const VIEW_SETTLE_MS = 180;
 
 export function SketchHost({ version, width, height, view, stage, d }: { version: string; width: number; height: number; view: View; stage: { width: number; height: number } | null; d: (msg: Msg) => void }): JSX.Element {
   const ref = useRef<HTMLDivElement>(null);
@@ -57,28 +90,48 @@ export function SketchHost({ version, width, height, view, stage, d }: { version
     return () => clearTimeout(timer);
   }, [stageKey, remount, version]);
 
-  /** Put a layer where the view says: a picture of the work, moved and scaled; or a view-drawing figure, told the view and clipped to the work. */
-  const place = (layer: Layer): void => {
+  /** Put a layer's figures where the view says, and for a view-drawing one, ask for the view once it holds still. */
+  const place = (layer: Layer, ask = true): void => {
     const { seen: s, view: v, width: w, height: h } = latest.current;
-    const style = layer.el.style;
-    if (!layer.aware) {
-      style.width = `${w}px`;
-      style.height = `${h}px`;
-      style.transform = `translate(${v.x}px, ${v.y}px) scale(${v.scale})`;
-      style.clipPath = "";
-      return;
-    }
-    if (s === null) return;
     // Past the work's edges is the stage's own background, as for any drawing.
-    const left = Math.max(0, v.x);
-    const top = Math.max(0, v.y);
-    const right = Math.max(0, s.width - (v.x + w * v.scale));
-    const bottom = Math.max(0, s.height - (v.y + h * v.scale));
-    style.width = `${s.width}px`;
-    style.height = `${s.height}px`;
-    style.transform = "";
-    style.clipPath = `inset(${top}px ${right}px ${bottom}px ${left}px)`;
-    layer.mounted?.setParam("view", viewParam(s));
+    const host = ref.current;
+    if (host !== null && s !== null) {
+      const left = Math.max(0, v.x);
+      const top = Math.max(0, v.y);
+      const right = Math.max(0, s.width - (v.x + w * v.scale));
+      const bottom = Math.max(0, s.height - (v.y + h * v.scale));
+      host.style.clipPath = `inset(${top}px ${right}px ${bottom}px ${left}px)`;
+    }
+    const picture = layer.aware ? layer.under : layer.over;
+    if (picture !== null) {
+      picture.el.style.width = `${w}px`;
+      picture.el.style.height = `${h}px`;
+      picture.el.style.transform = `translate(${v.x}px, ${v.y}px) scale(${v.scale})`;
+    }
+    if (!layer.aware || layer.over === null || s === null) return;
+    const over = layer.over;
+    over.el.style.width = `${s.width}px`;
+    over.el.style.height = `${s.height}px`;
+    // From the view it last drew to the view now: a canvas pixel c shows work point c / ds + dx,
+    // which belongs at (c / ds + dx - x) * scale on screen.
+    const dr = layer.drawn ?? s;
+    const k = s.scale / dr.scale;
+    over.el.style.transform = k === 1 && dr.x === s.x && dr.y === s.y ? "" : `translate(${(dr.x - s.x) * s.scale}px, ${(dr.y - s.y) * s.scale}px) scale(${k})`;
+    if (!ask) return;
+    clearTimeout(layer.timer);
+    if (layer.drawn !== null && viewParam(layer.drawn) === viewParam(s)) return;
+    layer.timer = setTimeout(() => {
+      const now = latest.current.seen;
+      if (now === null || over.mounted === null) return;
+      const asked = ++layer.asked;
+      over.mounted.setParam("view", viewParam(now));
+      // The figure applies it on its next frame; from then on its canvas shows `now`.
+      void frame().then(() => {
+        if (layer.asked !== asked) return;
+        layer.drawn = now;
+        place(layer, false);
+      });
+    }, VIEW_SETTLE_MS);
   };
 
   useEffect(() => {
@@ -86,11 +139,8 @@ export function SketchHost({ version, width, height, view, stage, d }: { version
     // Before the stage has a size, nothing could be placed: wait for it.
     if (host === null || version === "" || !ready) return;
     // A newer build replaces one still mounting.
-    if (incoming.current !== null) {
-      incoming.current.mounted?.dispose();
-      incoming.current.el.remove();
-    }
-    const layer: Layer = { el: document.createElement("div"), mounted: null, aware: false, wants: false, size: "" };
+    if (incoming.current !== null) disposeLayer(incoming.current);
+    const layer: Layer = { el: document.createElement("div"), under: null, over: null, aware: false, wants: false, size: "", drawn: null, timer: undefined, asked: 0 };
     layer.el.className = "sketch-layer incoming";
     host.append(layer.el);
     incoming.current = layer;
@@ -101,8 +151,7 @@ export function SketchHost({ version, width, height, view, stage, d }: { version
       if (settled) return;
       settled = true;
       if (live()) {
-        layer.mounted?.dispose();
-        layer.el.remove();
+        disposeLayer(layer);
         incoming.current = null;
         shown.current?.el.classList.remove("stale");
       }
@@ -115,13 +164,17 @@ export function SketchHost({ version, width, height, view, stage, d }: { version
       layer.el.classList.remove("incoming");
       shown.current = layer;
       incoming.current = null;
-      if (old !== null) {
-        old.mounted?.dispose();
-        old.el.remove();
-      }
+      if (old !== null) disposeLayer(old);
       d({ type: "sketchRun", version, ok: true });
-      // The stage may have changed size while it mounted.
+      // The stage may have changed size, or the view moved, while it mounted.
       if (layer.wants && layer.size !== latest.current.stageKey) setRemount((n) => n + 1);
+      else place(layer);
+    };
+    const fig = (): Fig => {
+      const el = document.createElement("div");
+      el.className = "sketch-fig";
+      layer.el.append(el);
+      return { el, mounted: null };
     };
     import(/* @vite-ignore */ `${at("/sketch.js")}?v=${version}`)
       .then((module: unknown) => {
@@ -129,12 +182,37 @@ export function SketchHost({ version, width, height, view, stage, d }: { version
         const s = latest.current.seen;
         layer.wants = drawsView(module);
         layer.aware = layer.wants && s !== null;
-        layer.size = layer.aware ? `${s!.width}x${s!.height}` : "";
         layer.el.classList.toggle("draws-view", layer.aware);
-        // A view-drawing figure's canvas is the stage, and it starts at the view on show.
-        const mod = layer.aware ? { ...(module as object), canvas: { width: s!.width, height: s!.height } } : module;
-        layer.mounted = mountSketch(layer.el, { module: mod, onError: failed, inspect: () => void painted().then(swap), ...(layer.aware ? { initialParams: { view: viewParam(s!) } } : {}) });
-        place(layer);
+        if (!layer.aware) {
+          layer.over = fig();
+          place(layer);
+          layer.over.mounted = mountSketch(layer.over.el, { module, onError: failed, inspect: () => void painted().then(swap) });
+          return;
+        }
+        layer.size = `${s!.width}x${s!.height}`;
+        layer.drawn = s;
+        // Under: the whole work, drawn once; it only shows where the view figure has not drawn yet, and takes no input.
+        const under = (layer.under = fig());
+        under.el.inert = true;
+        const over = (layer.over = fig());
+        place(layer, false);
+        under.mounted = mountSketch(under.el, { module, onError: failed });
+        // The view figure's canvas is the stage, and it starts at the view on show. The person's
+        // param changes on it are passed down, so what shows under it matches.
+        const mirrored = new Map<string, unknown>();
+        over.mounted = mountSketch(over.el, {
+          module: { ...(module as object), canvas: { width: s!.width, height: s!.height } },
+          initialParams: { view: viewParam(s!) },
+          onError: failed,
+          inspect: () => void painted().then(swap),
+          onParamsChange: (values) => {
+            for (const [name, value] of Object.entries(values)) {
+              if (name === "view" || mirrored.get(name) === value || value === undefined) continue;
+              mirrored.set(name, value);
+              under.mounted?.setParam(name, value as number | boolean | string);
+            }
+          },
+        });
       })
       .catch(failed);
   }, [version, remount, ready]);
@@ -147,7 +225,7 @@ export function SketchHost({ version, width, height, view, stage, d }: { version
   // Leaving the page (or the work): every figure goes.
   useEffect(
     () => () => {
-      for (const l of [shown.current, incoming.current]) l?.mounted?.dispose();
+      for (const l of [shown.current, incoming.current]) if (l !== null) disposeLayer(l);
       shown.current = null;
       incoming.current = null;
     },
