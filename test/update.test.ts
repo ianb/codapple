@@ -556,7 +556,7 @@ test("voice: send while talking stops the mic, then sends once the words are in"
 test("voice: when transcription fails after send, the live words go", () => {
   const a = fold(plain(), [{ type: "voiceStart", t: 1000 }, { type: "voiceLive", final: "a hill", interim: "" }, { type: "send", t: 3000 }]);
   const up = a.fx.find((e) => e.type === "upload") as Extract<Effect, { type: "upload" }>;
-  const b = fold(a.m, [{ type: "reply", id: up.id, ok: false, error: "boom" }]);
+  const b = fold(a.m, [{ type: "reply", id: up.id, ok: false, data: "boom" }]);
   assert.equal(http(b.fx).length, 1);
 });
 

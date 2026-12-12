@@ -1,11 +1,11 @@
 // Agent messages are Markdown, rendered by marked and cleaned by DOMPurify.
-// A message's text comes in parts with marks between them; each part is
-// rendered on its own, and a part with no block structure stays inline beside
-// its marks.
+// A message's text comes in parts with marks between them: the whole run is
+// one Markdown document, with a placeholder where each mark sits, so a mark
+// stays inline in its sentence; after cleaning, each placeholder becomes the
+// mark's chip (HTML this module writes, from escaped text).
 
 import DOMPurify from "dompurify";
 import { marked } from "marked";
-import type { JSX } from "preact";
 
 // Links open beside the page.
 DOMPurify.addHook("afterSanitizeAttributes", (node) => {
@@ -15,10 +15,21 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
   }
 });
 
-const BLOCK = /^\s*([-*+]|\d+[.)])\s|^#{1,6}\s|^>|^```|\n\s*\n/m;
+/** One piece of a message's text run: words, or a chip standing for a mark. */
+export type Piece = { text: string } | { chip: string };
 
-export function markdown(text: string): JSX.Element {
-  const block = BLOCK.test(text.trim());
-  const html = DOMPurify.sanitize(block ? marked.parse(text, { async: false, breaks: true }) : marked.parseInline(text, { async: false, breaks: true }));
-  return block ? <div class="md" dangerouslySetInnerHTML={{ __html: html }} /> : <span class="md-inline" dangerouslySetInnerHTML={{ __html: html }} />;
+// Private-use characters around a chip's index: Markdown leaves them alone.
+const OPEN = "";
+const CLOSE = "";
+
+export function escapeHtml(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+}
+
+/** The run as HTML: Markdown for the words, each chip's HTML (already safe) where its mark sat. */
+export function markdownHtml(pieces: readonly Piece[]): string {
+  const chips: string[] = [];
+  const text = pieces.map((p) => ("text" in p ? p.text.replaceAll(OPEN, "").replaceAll(CLOSE, "") : `${OPEN}${chips.push(p.chip) - 1}${CLOSE}`)).join("");
+  const html = DOMPurify.sanitize(marked.parse(text, { async: false, breaks: true }));
+  return html.replace(new RegExp(`${OPEN}(\\d+)${CLOSE}`, "g"), (_, i: string) => chips[Number(i)] ?? "");
 }

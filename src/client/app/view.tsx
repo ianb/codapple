@@ -2,10 +2,10 @@
 // events into Msgs (converting screen points to work units); nothing here
 // keeps state, except the sketch host, which mounts dapple's figure.
 import type { JSX } from "preact";
-import { Fragment } from "preact";
 import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import type { AgentEntry, Entry, Mark, MessageEntry, Part, Shape, Thread, Vec2 } from "../../shared/journal.js";
-import { markdown } from "./markdown.js";
+import { escapeHtml, markdownHtml } from "./markdown.js";
+import type { Piece } from "./markdown.js";
 import { author, CHAT_THREAD, conversation, markNumbers, shapeCenter, threads as foldThreads } from "../../shared/journal.js";
 import type { LayerDef } from "../../shared/kinds.js";
 import type { Stroke } from "../../shared/work.js";
@@ -393,6 +393,59 @@ const STATE_LABEL: Record<Thread["state"], string> = {
   resolved: "resolved",
 };
 
+/**
+ * An agent's message: Markdown, one document per run of text and marks (an
+ * image ends a run), so a mark stays inline in its sentence. The chips are in
+ * the HTML; clicks and hovers on them are heard on the run.
+ */
+function AgentBody({ msg, focus, d, numbers, hover }: { msg: MessageEntry; focus: boolean; d: D; numbers: ReadonlyMap<string, number>; hover: string | null }): JSX.Element {
+  const runs: (Piece[] | Extract<Part, { image: string }>)[] = [];
+  for (const p of msg.parts) {
+    if ("image" in p) {
+      runs.push(p);
+      continue;
+    }
+    const last = runs.at(-1);
+    const run = Array.isArray(last) ? last : (runs.push([]), runs.at(-1) as Piece[]);
+    if ("text" in p) run.push({ text: p.text });
+    else if ("mark" in p) {
+      const mark = msg.marks.find((k) => k.id === p.mark);
+      run.push({ chip: `<span class="chip ${focus ? "lit" : ""} ${hover === p.mark ? "hot" : ""}" data-chip-mark="${escapeHtml(p.mark)}" title="${escapeHtml(mark?.shape.kind ?? "")}">${numbers.get(p.mark) ?? ""} ${escapeHtml(chipName(mark?.shape))}</span>` });
+    } else run.push({ chip: `<span class="chip span-end" title="the words before this were said while drawing it">/${numbers.get(p.end) ?? ""}</span>` });
+  }
+  const chipOf = (e: Event): string | null => ((e.target as HTMLElement).closest?.("[data-chip-mark]") as HTMLElement | null)?.dataset["chipMark"] ?? null;
+  return (
+    <div class="body">
+      {runs.map((r, i) =>
+        Array.isArray(r) ? (
+          <div
+            key={i}
+            class="md"
+            dangerouslySetInnerHTML={{ __html: markdownHtml(r) }}
+            onClick={(e) => {
+              const id = chipOf(e);
+              const mark = msg.marks.find((k) => k.id === id);
+              if (mark !== undefined) d({ type: "showMark", mark: mark.id, shape: mark.shape });
+            }}
+            onMouseOver={(e) => {
+              const id = chipOf(e);
+              if (id !== null && id !== hover) d({ type: "hoverMark", mark: id });
+            }}
+            onMouseOut={(e) => {
+              if (chipOf(e) !== null && ((e.relatedTarget as HTMLElement | null)?.closest?.("[data-chip-mark]") ?? null) === null) d({ type: "hoverMark", mark: null });
+            }}
+          />
+        ) : (
+          <figure key={i}>
+            <img src={at(`/${r.image}`)} alt={r.caption ?? ""} />
+            {r.caption !== undefined && <figcaption>{r.caption}</figcaption>}
+          </figure>
+        ),
+      )}
+    </div>
+  );
+}
+
 function MessageView({ msg, focus, d, numbers, hover, shown }: { msg: MessageEntry; focus: boolean; d: D; numbers: ReadonlyMap<string, number>; hover: string | null; shown: boolean }): JSX.Element {
   const marked = msg.marks.length > 0;
   return (
@@ -415,10 +468,11 @@ function MessageView({ msg, focus, d, numbers, hover, shown }: { msg: MessageEnt
           </span>
         )}
       </div>
+      {msg.by === "agent" ? <AgentBody msg={msg} focus={focus} d={d} numbers={numbers} hover={hover} /> : (
       <div class="body">
         {msg.parts.map((p, i) => {
-          // The agent writes Markdown; the person's text keeps its line breaks as typed.
-          if ("text" in p) return msg.by === "agent" ? <Fragment key={i}>{markdown(p.text)}</Fragment> : <span key={i} class="typed">{p.text}</span>;
+          // The person's text keeps its line breaks as typed.
+          if ("text" in p) return <span key={i} class="typed">{p.text}</span>;
           if ("mark" in p) {
             const mark = msg.marks.find((k) => k.id === p.mark);
             return (
@@ -436,6 +490,7 @@ function MessageView({ msg, focus, d, numbers, hover, shown }: { msg: MessageEnt
           );
         })}
       </div>
+      )}
     </div>
   );
 }
