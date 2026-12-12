@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { appendEntry, codeAt, commitPaths, headCommit, history, initStudio, initWork, readInfo } from "../src/node/work.js";
+import { appendEntry, codeAt, commitPaths, readJournal, headCommit, history, initStudio, initWork, readInfo } from "../src/node/work.js";
 import { listWorks, runStudio } from "../src/node/studio.js";
 import { author, authorLine } from "../src/shared/journal.js";
 import { serveStudio } from "../src/server/main.js";
@@ -123,4 +123,18 @@ test("the agent's model is chosen per folder, from the engine's list", async () 
   assert.equal(readModel(dir, "claude"), "sonnet");
   assert.equal(readModel(dir, "codex"), "");
   assert.throws(() => writeModel(dir, "claude", "gpt-nope"), /no model/);
+});
+
+test("a new engine or model is noted in the journal once, where it changed", async () => {
+  const { noteAgent, writeModel } = await import("../src/server/agents.js");
+  const dir = initWork(mkdtempSync(join(tmpdir(), "note-")), { kind: "map", title: "N", intention: "", width: 1200, height: 860 });
+  const notes = (): string[] => readJournal(dir).filter((e) => e.type === "agent").map((e) => (e.type === "agent" ? `${e.engine}/${e.model}` : ""));
+  noteAgent(dir, "claude");
+  noteAgent(dir, "claude");
+  noteAgent(dir, "external");
+  assert.deepEqual(notes(), ["claude/"]);
+  writeModel(dir, "claude", "haiku");
+  noteAgent(dir, "claude");
+  noteAgent(dir, "codex");
+  assert.deepEqual(notes(), ["claude/", "claude/haiku", "codex/"]);
 });

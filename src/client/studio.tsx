@@ -7,6 +7,7 @@ import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import "./studio.css";
 import { ModelMenu } from "./model-menu.js";
+import type { AgentEntry } from "../shared/journal.js";
 import { CHAT_THREAD, plainText, threads } from "../shared/journal.js";
 import type { StudioState } from "../server/main.js";
 import type { StudioWork } from "../node/studio.js";
@@ -117,11 +118,22 @@ function Chat({ s }: { s: StudioState }): JSX.Element {
             </div>
           </div>
         ) : (
-          messages.map((m) => (
-            <div key={m.id} class={`msg by-${m.by}`}>
-              {m.by === "agent" ? <Linked text={plainText(m)} works={s.works} /> : plainText(m)}
-            </div>
-          ))
+          [
+            ...messages.map((m) => ({
+              at: m.at,
+              el: (
+                <div key={m.id} class={`msg by-${m.by}`}>
+                  {m.by === "agent" ? <Linked text={plainText(m)} works={s.works} /> : plainText(m)}
+                </div>
+              ),
+            })),
+            // Where the studio agent changed (engine or model), after the talk began: a rule across the chat.
+            ...s.entries
+              .filter((e): e is AgentEntry => e.type === "agent" && e.at > messages[0]!.at)
+              .map((e) => ({ at: e.at, el: <div key={`agent-${e.at}`} class="agent-break"><span>now {e.engine} · {e.label}</span></div> })),
+          ]
+            .sort((a, b) => a.at.localeCompare(b.at))
+            .map((x) => x.el)
         )}
       </div>
       <div class="compose">

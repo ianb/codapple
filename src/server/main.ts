@@ -41,7 +41,7 @@ import { makeLogger } from "./log.js";
 import { buildSketch, clientBundler } from "./bundle.js";
 import type { ClientBundle } from "./bundle.js";
 import type { AgentAdapter, AgentName } from "./agents.js";
-import { agentModels, codapple, makeAgent, readModel, STUDIO_PROMPT, writeModel } from "./agents.js";
+import { agentModels, codapple, makeAgent, noteAgent, readModel, STUDIO_PROMPT, writeModel } from "./agents.js";
 import { transcribe } from "./transcribe.js";
 
 export type ServeOptions = {
@@ -217,6 +217,7 @@ export async function serveStudio(opts: Omit<ServeOptions, "work"> & { studio: s
     shown = text;
     for (const p of pages) p.write(`data: ${text}\n\n`);
   };
+  noteAgent(dir, opts.agent);
   const agent = makeAgent(opts.agent, {
     dir,
     log,
@@ -260,6 +261,7 @@ export async function serveStudio(opts: Omit<ServeOptions, "work"> & { studio: s
     if (method === "POST" && path === "/api/studio/model") {
       const { model } = JSON.parse((await body(req)).toString("utf8")) as { model: string };
       writeModel(dir, opts.agent, model);
+      noteAgent(dir, opts.agent);
       push();
       return send(res, 200, withModel(agentStatus));
     }
@@ -467,6 +469,7 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
   // The model is chosen per drawing (kept in its .codapple/); the page's menu lists the engine's.
   const withModel = (s: { running: boolean; detail?: string }): AgentStatus => ({ adapter: opts.agent, ...s, model: readModel(dir, opts.agent), models: agentModels(opts.agent) });
   let agentStatus: AgentStatus = withModel({ running: false });
+  noteAgent(dir, opts.agent);
   const agent = makeAgent(opts.agent, {
     dir,
     log,
@@ -647,6 +650,7 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
     if (method === "POST" && path === "/api/agent/model") {
       const { model } = JSON.parse((await body(req)).toString("utf8")) as { model: string };
       writeModel(dir, opts.agent, model);
+      noteAgent(dir, opts.agent);
       agentStatus = withModel({ running: agentStatus.running, ...(agentStatus.detail === undefined ? {} : { detail: agentStatus.detail }) });
       broadcast({ type: "agent", agent: agentStatus });
       return send(res, 200, agentStatus);
@@ -707,6 +711,8 @@ function summarize(e: Entry): Record<string, unknown> {
       return { type: e.type, text: e.text };
     case "paint":
       return { type: e.type, summary: e.summary };
+    case "agent":
+      return { type: e.type, engine: e.engine, model: e.model };
   }
 }
 

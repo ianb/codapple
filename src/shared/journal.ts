@@ -102,7 +102,19 @@ export type ProgressEntry = Base & { type: "progress"; by: "agent"; text: string
 /** The person's paint was committed (`commit` is that commit). Older works only: paint is now part of messages. */
 export type PaintEntry = Base & { type: "paint"; by: "person"; summary: string };
 
-export type Entry = MessageEntry | StateEntry | ProgressEntry | PaintEntry;
+/**
+ * The agent from here on: its engine (claude, codex) and model ("" for the
+ * engine's default; `label` names it as the menu did). The conversation shows
+ * a break where it changed.
+ */
+export type AgentEntry = Base & { type: "agent"; by: "person"; engine: string; model: string; label: string };
+
+export type Entry = MessageEntry | StateEntry | ProgressEntry | PaintEntry | AgentEntry;
+
+/** The latest agent change in a journal, if any. */
+export function lastAgent(entries: readonly Entry[]): AgentEntry | undefined {
+  return entries.findLast((e): e is AgentEntry => e.type === "agent");
+}
 
 type Unstamped<E> = E extends Entry ? Omit<E, "at" | "commit"> : never;
 export type NewEntry = Unstamped<Entry>;

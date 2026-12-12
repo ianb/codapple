@@ -17,7 +17,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Entry, Thread } from "../shared/journal.js";
-import { authorLine, openThreads, plainText, threads } from "../shared/journal.js";
+import { authorLine, lastAgent, openThreads, plainText, threads } from "../shared/journal.js";
 import { appendEntry, localDir, readJournal, SKETCH_FILE, studioOf } from "../node/work.js";
 import type { Logger } from "./log.js";
 import type { AgentModel } from "../shared/protocol.js";
@@ -363,6 +363,19 @@ export function agentModels(engine: string): AgentModel[] {
     // no cache yet: only the default
   }
   return [{ id: "", label: fallback === "" ? "default" : `default (${fallback})` }, ...listed];
+}
+
+/**
+ * Note the agent in the journal when it differs from the last one noted (a
+ * new engine, or a model chosen): the conversation shows a break there.
+ */
+export function noteAgent(dir: string, engine: string): void {
+  if (engine !== "claude" && engine !== "codex") return;
+  const model = readModel(dir, engine);
+  const last = lastAgent(readJournal(dir));
+  if (last !== undefined && last.engine === engine && last.model === model) return;
+  const label = agentModels(engine).find((m) => m.id === model)?.label ?? model;
+  appendEntry(dir, { type: "agent", by: "person", engine, model, label });
 }
 
 const modelFile = (dir: string, engine: string): string => join(localDir(dir), `${engine}-model`);

@@ -173,3 +173,7 @@ button { font: inherit; color: inherit; }
 
 /* The agent's model, beside its name. */
 .model-menu { margin-left: 6px; font: inherit; font-size: 12px; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 4px; padding: 0 2px; }
+
+/* The agent changed here (engine or model): a rule across the conversation. */
+.agent-break { display: flex; align-items: center; gap: 8px; margin: 14px 0 10px; color: #868e96; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+.agent-break::before, .agent-break::after { content: ""; flex: 1; border-top: 2px solid #ced4da; }

@@ -4,7 +4,7 @@
 import type { JSX } from "preact";
 import { Fragment } from "preact";
 import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
-import type { Entry, Mark, MessageEntry, Part, Shape, Thread, Vec2 } from "../../shared/journal.js";
+import type { AgentEntry, Entry, Mark, MessageEntry, Part, Shape, Thread, Vec2 } from "../../shared/journal.js";
 import { markdown } from "./markdown.js";
 import { author, CHAT_THREAD, conversation, markNumbers, threads as foldThreads } from "../../shared/journal.js";
 import type { LayerDef } from "../../shared/kinds.js";
@@ -530,13 +530,26 @@ function Composer({ m, d }: { m: Model; d: D }): JSX.Element {
   );
 }
 
-function ChatView({ t, d, m }: { t: Thread | undefined; d: D; m: Model }): JSX.Element {
+/** Where the agent changed (a new engine or model): a rule across the conversation, since what came before was another agent's. */
+export function AgentBreak({ e }: { e: AgentEntry }): JSX.Element {
+  return (
+    <div class="agent-break" title={`From here on: ${e.engine}, model ${e.label}`}>
+      <span>
+        now {e.engine} · {e.label}
+      </span>
+    </div>
+  );
+}
+
+function ChatView({ t, d, m, breaks }: { t: Thread | undefined; d: D; m: Model; breaks: AgentEntry[] }): JSX.Element {
   const hover = m.hoverMark;
   if (t === undefined) return <div class="empty">Say what you want to make, or paint and point as you talk. The agent draws only what you describe.</div>;
   const chatNumbers = markNumbers(t.messages);
   const latest = latestExchange(t.messages);
   const items = [
     ...t.messages.map((msg) => ({ at: msg.at, el: <MessageView key={msg.id} msg={msg} focus={true} d={d} numbers={chatNumbers} hover={hover} shown={marksShown(m, msg, latest)} /> })),
+    // A break only where it divides the conversation: one before any message says nothing.
+    ...breaks.filter((b) => b.at > t.messages[0]!.at).map((b) => ({ at: b.at, el: <AgentBreak key={`agent-${b.at}`} e={b} /> })),
     ...t.states.filter((s) => s.note !== undefined).map((s) => ({ at: s.at, el: <div key={`${s.at}-${s.action}`} class="state-note">{s.by === "agent" ? "agent" : "you"} · {s.action}: {s.note}</div> })),
   ].sort((a, b) => a.at.localeCompare(b.at));
   return (
@@ -580,7 +593,7 @@ function Conversation({ m, d, entries }: { m: Model; d: D; entries: readonly Ent
           atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
         }}
       >
-        <ChatView t={talk.messages.length === 0 ? undefined : talk} d={d} m={m} />
+        <ChatView t={talk.messages.length === 0 ? undefined : talk} d={d} m={m} breaks={entries.filter((e): e is AgentEntry => e.type === "agent")} />
       </div>
       {m.past === null && <Composer m={m} d={d} />}
     </div>
