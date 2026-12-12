@@ -75,8 +75,9 @@ export function initStudio(dir: string, title: string): string {
   // Instructions for every drawing's agent: Codex reads AGENTS.md from the repository root down, Claude Code reads CLAUDE.md in folders above.
   if (!existsSync(join(root, "AGENTS.md"))) writeFileSync(join(root, "AGENTS.md"), STUDIO_AGENTS(title));
   if (!existsSync(join(root, "CLAUDE.md"))) writeFileSync(join(root, "CLAUDE.md"), "@AGENTS.md\n");
+  if (!existsSync(join(root, ".gitignore"))) writeFileSync(join(root, ".gitignore"), `${LOCAL_DIR}/\n`);
   if (!existsSync(join(root, ".git"))) git(root, ["init", "-q", "-b", "main"]);
-  const files = [STUDIO_FILE, "AGENTS.md", "CLAUDE.md"];
+  const files = [STUDIO_FILE, "AGENTS.md", "CLAUDE.md", ".gitignore"];
   git(root, ["add", "--", ...files]);
   if (git(root, ["diff", "--cached", "--name-only", "--", ...files]) !== "") git(root, ["commit", "-q", "-m", `studio: "${title}"`, "--", ...files]);
   return root;
