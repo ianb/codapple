@@ -372,6 +372,8 @@ export async function main(argv: string[]): Promise<void> {
   }
   if (command === "init") {
     const [target] = need(args, 1, "a folder for the work");
+    // In a studio, drawings are made by the studio's own command, which places, names and lists them.
+    if (studioOf(resolve(target!)) !== null) throw new UsageError(`${resolve(target!)} is in a studio: make the drawing with codapple studio new "Title" --medium dapple|svg [--path p] [--intention text], run from the studio`);
     const kind = kindOf(v.kind ?? "map");
     const [w, h] = v.size === undefined ? kind.size : v.size.split("x").map(Number);
     if (w === undefined || h === undefined || !(w > 0) || !(h > 0)) throw new UsageError(`--size takes WxH, got "${v.size}"`);

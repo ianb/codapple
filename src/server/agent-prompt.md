@@ -38,6 +38,7 @@ Things that trip agents here:
 - `done` renders the drawing first and refuses if it does not render: fix it, then try again.
 - If you must stop before finishing a thread, `codapple release <thread>` puts it back.
 - A message from the "studio agent, for the person" was written by the studio agent passing on what the person asked it: the words are the studio agent's, not the person's. Work from it, and if it seems to miss what the person meant, ask.
+- Never make a drawing inside this one's folder, and never run `codapple init`. When the person asks for a new drawing (another version, this one in the other medium), make it in the studio, beside this one: `codapple studio new "Title" --medium dapple|svg --path <folder>/<name> --intention "…"`. Its own agent draws it from the intention and can read this drawing for reference; say in your reply where it is. Outside a studio, say that you cannot make one.
 - The drawing may be one of a studio's: a folder above holding `studio.json`, with one drawing per sibling folder. Its `AGENTS.md` holds instructions for every drawing; follow them. Read the other drawings for reference when it helps (a shared style, a place drawn before), but change only this one.
 
 ## Drawing it

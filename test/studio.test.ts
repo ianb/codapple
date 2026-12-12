@@ -2,7 +2,7 @@
 // `codapple studio …` commands, served under /d/<path>/.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -149,4 +149,14 @@ test("a new engine or model is noted in the journal once, where it changed", asy
   noteAgent(dir, "claude");
   noteAgent(dir, "codex");
   assert.deepEqual(notes(), ["claude/", "claude/haiku", "codex/"]);
+});
+
+test("init refuses a drawing inside a drawing, and inside a studio points to studio new", () => {
+  const s = studio();
+  runStudio(s, ["new", "Outer", "--medium", "dapple"]);
+  assert.throws(() => initWork(join(s, "outer", "inner"), { kind: "map", medium: "svg", title: "I", intention: "", width: 400, height: 300 }), /outer is a drawing: drawings do not go inside drawings/);
+  const r = spawnSync(process.execPath, [new URL("../bin/codapple.js", import.meta.url).pathname, "init", join(s, "loose"), "--medium", "svg"], { encoding: "utf8" });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /is in a studio: make the drawing with codapple studio new/);
+  assert.ok(!existsSync(join(s, "loose")));
 });

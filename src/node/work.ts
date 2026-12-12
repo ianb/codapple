@@ -225,6 +225,10 @@ export function appendEntry(dir: string, entry: NewEntry, opts: { commit?: strin
 export function initWork(dir: string, info: WorkInfo, opts: { via?: "studio" } = {}): string {
   const root = resolve(dir);
   if (existsSync(join(root, WORK_FILE))) throw new WorkError(`${root} already holds a work`);
+  // Drawings do not nest: a drawing's folder is its own, and a studio does not look inside it.
+  for (let up = dirname(root); up !== dirname(up); up = dirname(up)) {
+    if (existsSync(join(up, WORK_FILE))) throw new WorkError(`${up} is a drawing: drawings do not go inside drawings`);
+  }
   const kind = kindOf(info.kind);
   mkdirSync(join(root, "assets"), { recursive: true });
   writeFileSync(join(root, WORK_FILE), `${JSON.stringify(info, null, 2)}\n`);
