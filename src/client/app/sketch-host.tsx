@@ -7,6 +7,7 @@ import type { JSX } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import { mountSketch } from "@ianb/dapple/browser";
 import type { Msg } from "./model.js";
+import { at } from "../base.js";
 
 export function SketchHost({ version, width, height, d }: { version: string; width: number; height: number; d: (msg: Msg) => void }): JSX.Element {
   const ref = useRef<HTMLDivElement>(null);
@@ -18,7 +19,7 @@ export function SketchHost({ version, width, height, d }: { version: string; wid
     const failed = (error: unknown): void => {
       if (!cancelled) d({ type: "sketchRun", version, ok: false, error: error instanceof Error ? error.message : String(error) });
     };
-    import(/* @vite-ignore */ `/sketch.js?v=${version}`)
+    import(/* @vite-ignore */ `${at("/sketch.js")}?v=${version}`)
       .then((module: unknown) => {
         if (cancelled) return;
         el.replaceChildren();

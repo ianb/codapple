@@ -87,6 +87,21 @@ between, it becomes a span: the mark where it began, an end part (`{/n}` in
 markup) where it ended. Timing is approximate by a word or so; the agent reads
 the marks in the context of the words and works out what was meant.
 
+## A studio is a folder of works
+
+A studio (a folder with `studio.json`) is one git repository holding a work
+per subfolder; every git command on a work is scoped to its folder, so each
+keeps its own history. `codapple serve <studio>` serves its front page (the
+drawings, newest first, and a form that starts a new one: title, kind, and
+what it should be, which becomes the first message) and each work at
+`/d/<folder>/`, opened with its own agent session on its first visit. The
+page asks for everything under its own folder, so a work served alone (at
+`/`) and in a studio run the same code.
+
+The agent works in its drawing's folder but can read the whole studio. The
+studio's `AGENTS.md` (which its `CLAUDE.md` includes) is for instructions
+every drawing's agent follows: Codex and Claude Code each find it themselves.
+
 ## The journal
 
 `journal.jsonl` holds the conversation and the threads' states, append-only,

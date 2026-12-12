@@ -30,8 +30,11 @@ import {
   readInfo,
   readJournal,
   codeAt,
+  initStudio,
+  STUDIO_FILE,
+  studioWorks,
 } from "../node/work.js";
-import { kindOf } from "../shared/kinds.js";
+import { KINDS, kindOf } from "../shared/kinds.js";
 import type { Logger } from "./log.js";
 import { makeLogger } from "./log.js";
 import { buildSketch, clientBundler } from "./bundle.js";
@@ -113,10 +116,206 @@ const FAVICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><ci
 const PAGE = (title: string): string => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>${title.replace(/</g, "&lt;")} · codapple</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="/app.css"></head>
-<body><div id="app"></div><script type="module" src="/app.js"></script></body></html>`;
+<link rel="stylesheet" href="app.css"></head>
+<body><div id="app"></div><script type="module" src="app.js"></script></body></html>`;
 
+/** One work, open: its routes (paths relative to its base), its agent, and how to close it. */
+type OpenWork = {
+  routes: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
+  log: Logger;
+  agent: AgentAdapter;
+  askPage: Served["askPage"];
+  close: () => Promise<void>;
+};
+
+/** Serve one work on its own: its page at the root. */
 export async function serve(opts: ServeOptions): Promise<Served> {
+  let open: OpenWork | null = null;
+  const server = listenWith((req, res) => (open === null ? Promise.reject(new HttpError(503, "starting")) : open.routes(req, res)), () => open?.log ?? null);
+  const port = await listen(server, opts.port);
+  const url = `http://localhost:${port}/`;
+  const w = await openWork({ ...opts, base: url, studio: null });
+  open = w;
+  return { url, port, work: opts.work, log: w.log, agent: w.agent, askPage: w.askPage, close: async () => {
+    await w.close();
+    await closeServer(server);
+  } };
+}
+
+export type Studio = { url: string; port: number; dir: string; close: () => Promise<void> };
+
+/**
+ * Serve a studio: a folder of works in one repository. The front page lists
+ * them and makes new ones; each work's page is at /d/<folder>/, opened (its
+ * agent started) on its first visit and kept open after.
+ */
+export async function serveStudio(opts: Omit<ServeOptions, "work"> & { studio: string }): Promise<Studio> {
+  const dir = resolve(opts.studio);
+  const title = (): string => (JSON.parse(readFileSync(join(dir, STUDIO_FILE), "utf8")) as { title?: string }).title ?? "Studio";
+  const log = makeLogger(localDir(dir, "logs"), { quiet: opts.quiet ?? false });
+  const works = new Map<string, Promise<OpenWork>>();
+  let base = "";
+  const openNamed = (name: string): Promise<OpenWork> => {
+    let w = works.get(name);
+    if (w === undefined) {
+      w = openWork({ ...opts, work: join(dir, name), base: `${base}d/${name}/`, studio: title() });
+      works.set(name, w);
+      w.catch(() => works.delete(name));
+    }
+    return w;
+  };
+  const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    const method = req.method ?? "GET";
+    const path = url.pathname;
+    if (method === "GET" && path === "/") return send(res, 200, studioPage(title(), studioWorks(dir), url.searchParams.get("error")), "text/html");
+    if (method === "GET" && path === "/favicon.ico") return send(res, 200, FAVICON, "image/svg+xml");
+    if (method === "POST" && path === "/new") {
+      const form = new URLSearchParams((await body(req, 1024 * 1024)).toString());
+      const workTitle = (form.get("title") ?? "").trim() || "Untitled";
+      const kind = kindOf(form.get("kind") ?? "map");
+      const name = freeName(dir, workTitle);
+      initWork(join(dir, name), { kind: kind.id, title: workTitle, intention: (form.get("intention") ?? "").trim(), width: kind.size[0], height: kind.size[1] });
+      log.info("studio.new", { name, kind: kind.id });
+      res.writeHead(303, { location: `/d/${name}/` });
+      return void res.end();
+    }
+    const thumb = /^\/thumb\/([^/]+)\.png$/.exec(path);
+    if (method === "GET" && thumb !== null) {
+      const file = join(dir, thumb[1]!, ".codapple", "render", "latest", "frame-0000.png");
+      if (!isWorkName(dir, thumb[1]!) || !existsSync(file)) throw new HttpError(404, "no picture yet");
+      res.writeHead(200, { "content-type": "image/png", "cache-control": "no-store" });
+      return void res.end(readFileSync(file));
+    }
+    const work = /^\/d\/([^/]+)(\/.*)?$/.exec(path);
+    if (work !== null && isWorkName(dir, work[1]!)) {
+      if (work[2] === undefined) {
+        res.writeHead(301, { location: `/d/${work[1]}/` });
+        return void res.end();
+      }
+      const w = await openNamed(work[1]!);
+      // The work's routes see paths from its own root.
+      req.url = `${work[2]}${url.search}`;
+      return w.routes(req, res);
+    }
+    throw new HttpError(404, `no route ${method} ${path}`);
+  };
+  const server = listenWith(handle, () => log);
+  const port = await listen(server, opts.port);
+  base = `http://localhost:${port}/`;
+  log.info("studio.serving", { url: base, studio: dir, agent: opts.agent });
+  return {
+    url: base,
+    port,
+    dir,
+    close: async () => {
+      for (const w of works.values()) await (await w.catch(() => null))?.close();
+      await closeServer(server);
+    },
+  };
+}
+
+function isWorkName(studio: string, name: string): boolean {
+  return /^[a-z0-9][a-z0-9-]*$/.test(name) && existsSync(join(studio, name, "work.json"));
+}
+
+/** A folder name for a new work, from its title: lowercase words joined by dashes, numbered if taken. */
+export function freeName(studio: string, title: string): string {
+  const stem = title.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "drawing";
+  for (let n = 1; ; n++) {
+    const name = n === 1 ? stem : `${stem}-${n}`;
+    if (!existsSync(join(studio, name))) return name;
+  }
+}
+
+const esc = (t: string): string => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+
+function ago(at: string | null): string {
+  if (at === null) return "";
+  const s = (Date.now() - Date.parse(at)) / 1000;
+  if (s < 90) return "just now";
+  if (s < 5400) return `${Math.round(s / 60)} min ago`;
+  if (s < 129600) return `${Math.round(s / 3600)} h ago`;
+  return new Date(at).toLocaleDateString("en", { month: "short", day: "numeric" });
+}
+
+/** The studio's front page: a new-drawing form and the drawings, newest first. Plain HTML: it has no state of its own. */
+function studioPage(title: string, works: ReturnType<typeof studioWorks>, error: string | null): string {
+  const kinds = Object.values(KINDS);
+  const cards = works
+    .map(
+      (w) => `<a class="card" href="/d/${esc(w.name)}/">
+  <div class="thumb" style="aspect-ratio:${w.info.width}/${w.info.height}"><img src="/thumb/${esc(w.name)}.png" alt="" onerror="this.remove()"></div>
+  <div class="title">${esc(w.info.title)}</div>
+  <div class="meta">${esc(kindOf(w.info.kind).title)} · ${esc(ago(w.changed))}</div>
+</a>`,
+    )
+    .join("\n");
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>${esc(title)} · codapple</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --paper: #f4efe6; --ink: #2b2722; --muted: #857c70; --line: #dcd3c5; --accent: #d6336c; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.45 -apple-system, system-ui, sans-serif; }
+  header { padding: 22px 32px 6px; font: 600 22px Georgia, serif; }
+  main { padding: 10px 32px 40px; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 20px; align-items: start; }
+  .card, form { background: #fffdf9; border: 1px solid var(--line); border-radius: 10px; padding: 10px; color: inherit; text-decoration: none; display: block; }
+  .card:hover { border-color: #b9ad9a; box-shadow: 0 2px 10px rgb(0 0 0 / 8%); }
+  .thumb { background: #e9e1d3; border-radius: 6px; overflow: hidden; }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .title { font-weight: 600; margin-top: 8px; }
+  .meta { color: var(--muted); font-size: 13px; }
+  form { display: flex; flex-direction: column; gap: 8px; }
+  form h2 { margin: 0; font-size: 15px; }
+  input, select, textarea { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: white; width: 100%; }
+  textarea { min-height: 84px; resize: vertical; }
+  input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  button { font: inherit; font-weight: 600; padding: 7px 10px; border: none; border-radius: 6px; background: var(--ink); color: white; cursor: pointer; }
+  .error { color: #c92a2a; font-size: 13px; }
+</style></head>
+<body><header>${esc(title)}</header>
+<main>
+<form method="post" action="/new">
+  <h2>New drawing</h2>
+  <input name="title" placeholder="Title" autofocus>
+  <select name="kind">${kinds.map((k) => `<option value="${esc(k.id)}">${esc(k.title)}</option>`).join("")}</select>
+  <textarea name="intention" placeholder="What should it be? (the agent starts on this)"></textarea>
+  ${error === null ? "" : `<div class="error">${esc(error)}</div>`}
+  <button>Start</button>
+</form>
+${cards}
+</main></body></html>`;
+}
+
+function listenWith(handle: (req: IncomingMessage, res: ServerResponse) => Promise<void>, log: () => Logger | null): Server {
+  return createServer((req, res) => {
+    handle(req, res).catch((error: unknown) => {
+      const status = error instanceof HttpError ? error.status : 500;
+      const message = error instanceof Error ? error.message : String(error);
+      if (status >= 500) log()?.error("request.failed", { url: req.url, status, message, stack: error instanceof Error ? error.stack : undefined });
+      else log()?.warn("request.refused", { url: req.url, status, message });
+      if (!res.headersSent) send(res, status, { error: message });
+      else res.end();
+    });
+  });
+}
+
+async function listen(server: Server, port: number): Promise<number> {
+  await new Promise<void>((done) => server.listen(port, "127.0.0.1", done));
+  const address = server.address();
+  return typeof address === "object" && address !== null ? address.port : port;
+}
+
+async function closeServer(server: Server): Promise<void> {
+  // Close the open connections first: a page's event stream stays open, and server.close() waits for them all.
+  const closed = new Promise<void>((done) => server.close(() => done()));
+  server.closeAllConnections();
+  await closed;
+}
+
+/** Open a work: its routes answer under `base` (the page's full URL, ending in /). */
+async function openWork(opts: ServeOptions & { base: string; studio: string | null }): Promise<OpenWork> {
   const dir = opts.work;
   const log = makeLogger(localDir(dir, "logs"), { quiet: opts.quiet ?? false });
   const clients = new Set<ServerResponse>();
@@ -269,7 +468,7 @@ export async function serve(opts: ServeOptions): Promise<Served> {
 
   // --- requests --------------------------------------------------------------
   const workId = createHash("sha256").update(dir).digest("hex").slice(0, 12);
-  const snapshot = (): WorkSnapshot => ({ id: workId, info: readInfo(dir), entries: readJournal(dir), history: history(dir), sketch, agent: agentStatus });
+  const snapshot = (): WorkSnapshot => ({ id: workId, info: readInfo(dir), entries: readJournal(dir), history: history(dir), sketch, agent: agentStatus, studio: opts.studio });
 
   const routes = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -398,28 +597,14 @@ export async function serve(opts: ServeOptions): Promise<Served> {
     return answer;
   };
 
-  const server: Server = createServer((req, res) => {
-    routes(req, res).catch((error: unknown) => {
-      const status = error instanceof HttpError ? error.status : 500;
-      const message = error instanceof Error ? error.message : String(error);
-      if (status >= 500) log.error("request.failed", { url: req.url, status, message, stack: error instanceof Error ? error.stack : undefined });
-      else log.warn("request.refused", { url: req.url, status, message });
-      if (!res.headersSent) send(res, status, { error: message });
-      else res.end();
-    });
-  });
-  await new Promise<void>((done) => server.listen(opts.port, "127.0.0.1", done));
-  const address = server.address();
-  const port = typeof address === "object" && address !== null ? address.port : opts.port;
-  const url = `http://localhost:${port}/`;
-  writeFileSync(join(localDir(dir), "server.json"), JSON.stringify({ url, port, pid: process.pid, agent: opts.agent }));
+  const url = opts.base;
+  // Where this work is served: for codapple commands run by a sandboxed agent, which hand some work back to the server.
+  writeFileSync(join(localDir(dir), "server.json"), JSON.stringify({ url, pid: process.pid, agent: opts.agent }));
   log.info("serving", { url, work: dir, agent: opts.agent, dev: opts.dev });
   agent.kick(readJournal(dir));
 
   return {
-    url,
-    port,
-    work: dir,
+    routes,
     log,
     agent,
     askPage,
@@ -430,10 +615,6 @@ export async function serve(opts: ServeOptions): Promise<Served> {
       for (const c of clients) c.end();
       await agent.stop();
       await client.dispose();
-      // Close the open connections first: a page's event stream stays open, and server.close() waits for them all.
-      const closed = new Promise<void>((done) => server.close(() => done()));
-      server.closeAllConnections();
-      await closed;
     },
   };
 }
@@ -461,6 +642,7 @@ export async function serveCommand(argv: string[]): Promise<void> {
       agent: { type: "string" },
       dev: { type: "boolean" },
       init: { type: "string" },
+      studio: { type: "boolean" },
     },
   });
   const target = resolve(positionals[0] ?? ".");
@@ -468,8 +650,20 @@ export async function serveCommand(argv: string[]): Promise<void> {
     const kind = kindOf(v.init);
     initWork(target, { kind: kind.id, title: "Untitled", intention: "", width: kind.size[0], height: kind.size[1] });
   }
-  const work = findWork(target);
   const agentName = (v.agent ?? "external") as AgentName;
+  if (existsSync(join(target, STUDIO_FILE)) || v.studio === true) {
+    if (!existsSync(join(target, STUDIO_FILE))) initStudio(target, "Drawings");
+    const studio = await serveStudio({ studio: target, port: Number(v.port ?? 5310), agent: agentName, dev: v.dev === true });
+    console.log(`codapple: ${studio.url}  (studio ${target}, agent ${agentName})`);
+    const stop = (): void => {
+      setTimeout(() => process.exit(0), 3000).unref();
+      void studio.close().then(() => process.exit(0));
+    };
+    process.once("SIGINT", stop);
+    process.once("SIGTERM", stop);
+    return;
+  }
+  const work = findWork(target);
   const served = await serve({ work, port: Number(v.port ?? 5310), agent: agentName, dev: v.dev === true });
   console.log(`codapple: ${served.url}  (work ${work}, agent ${agentName})`);
   const stop = (): void => {

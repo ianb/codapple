@@ -3,7 +3,7 @@
 // server and the CLI use this module; nothing here holds state between calls,
 // so either side can act on the folder at any time.
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
@@ -43,13 +43,72 @@ function git(dir: string, args: string[]): string {
   return execFileSync("git", args, { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
-/** The work's HEAD commit, or null before the first commit. */
+// A work is a folder in a git repository: its own, or a studio's, shared with
+// other works. Every git command here is scoped to the work's folder ("."), so
+// works in one repository keep separate histories.
+
+/** The work's latest commit (the newest that touched its folder), or null before the first. */
 export function headCommit(dir: string): string | null {
   try {
-    return git(dir, ["rev-parse", "HEAD"]);
+    const sha = git(dir, ["log", "-1", "--format=%H", "--", "."]);
+    return sha === "" ? null : sha;
   } catch {
     return null;
   }
+}
+
+export const STUDIO_FILE = "studio.json";
+
+/** The studio a folder is in (the nearest folder above with a studio.json), or null. */
+export function studioOf(dir: string): string | null {
+  for (let d = resolve(dir); ; d = dirname(d)) {
+    if (existsSync(join(d, STUDIO_FILE))) return d;
+    if (dirname(d) === d) return null;
+  }
+}
+
+/** Make a studio: a folder of works sharing one git repository. */
+export function initStudio(dir: string, title: string): string {
+  const root = resolve(dir);
+  mkdirSync(root, { recursive: true });
+  if (!existsSync(join(root, STUDIO_FILE))) writeFileSync(join(root, STUDIO_FILE), `${JSON.stringify({ title }, null, 2)}\n`);
+  // Instructions for every drawing's agent: Codex reads AGENTS.md from the repository root down, Claude Code reads CLAUDE.md in folders above.
+  if (!existsSync(join(root, "AGENTS.md"))) writeFileSync(join(root, "AGENTS.md"), STUDIO_AGENTS(title));
+  if (!existsSync(join(root, "CLAUDE.md"))) writeFileSync(join(root, "CLAUDE.md"), "@AGENTS.md\n");
+  if (!existsSync(join(root, ".git"))) git(root, ["init", "-q", "-b", "main"]);
+  const files = [STUDIO_FILE, "AGENTS.md", "CLAUDE.md"];
+  git(root, ["add", "--", ...files]);
+  if (git(root, ["diff", "--cached", "--name-only", "--", ...files]) !== "") git(root, ["commit", "-q", "-m", `studio: "${title}"`, "--", ...files]);
+  return root;
+}
+
+const STUDIO_AGENTS = (title: string): string => `# ${title}
+
+A codapple studio: each folder here with a work.json is one drawing, with its
+own agent session. This file is for instructions every drawing's agent
+follows: a house style, recurring places and names, things to avoid. Edit it
+freely; the agents read it at the start of each session.
+
+Other drawings are the sibling folders: read them for reference (their
+sketch-tea.ts, their journal.jsonl), but change only the drawing you are
+working on.
+`;
+
+/** The works in a studio: its folders holding a work.json, newest change first. */
+export function studioWorks(studio: string): { name: string; dir: string; info: WorkInfo; changed: string | null }[] {
+  return readdirSync(studio, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && !e.name.startsWith(".") && existsSync(join(studio, e.name, WORK_FILE)))
+    .map((e) => {
+      const d = join(studio, e.name);
+      let changed: string | null = null;
+      try {
+        changed = git(d, ["log", "-1", "--format=%aI", "--", "."]) || null;
+      } catch {}
+      const journal = join(d, JOURNAL_FILE);
+      const touched = existsSync(journal) ? statSync(journal).mtime.toISOString() : null;
+      return { name: e.name, dir: d, info: readInfo(d), changed: [changed, touched].filter((x) => x !== null).sort().at(-1) ?? null };
+    })
+    .sort((a, b) => (b.changed ?? "").localeCompare(a.changed ?? ""));
 }
 
 /** The person's files: the work's info. The agent's commits leave them out. (Paint is not a file: it is in messages.) */
@@ -64,7 +123,9 @@ export function commitPaths(dir: string, message: string, paths: readonly string
   for (let attempt = 0; ; attempt++) {
     try {
       git(dir, ["add", "-A", "--", ...paths, JOURNAL_FILE]);
-      if (git(dir, ["diff", "--cached", "--name-only"]) !== "") git(dir, ["commit", "-q", "-m", message]);
+      // Only this work's staged files: another work in the same repository may be mid-commit.
+      const staged = git(dir, ["diff", "--cached", "--name-only", "--relative", "--", "."]).split("\n").filter((f) => f !== "");
+      if (staged.length > 0) git(dir, ["commit", "-q", "-m", message, "--", ...staged]);
       return headCommit(dir);
     } catch (e) {
       if (attempt >= 20 || !String(e).includes("index.lock")) throw e;
@@ -97,7 +158,7 @@ export type Commit = { sha: string; at: string; subject: string };
 /** The work's history, newest first. */
 export function history(dir: string, limit = 200): Commit[] {
   if (headCommit(dir) === null) return [];
-  const out = git(dir, ["log", `-${limit}`, "--format=%H%x09%aI%x09%s"]);
+  const out = git(dir, ["log", `-${limit}`, "--format=%H%x09%aI%x09%s", "--", "."]);
   return out
     .split("\n")
     .filter((l) => l !== "")
@@ -114,20 +175,20 @@ export function history(dir: string, limit = 200): Commit[] {
  * built again. Returns the files written.
  */
 export function codeAt(dir: string, commit: string, into: string): string[] {
-  const files = git(dir, ["ls-tree", "-r", "--name-only", commit])
+  const files = git(dir, ["ls-tree", "-r", "--name-only", commit, "--", "."])
     .split("\n")
     .filter((f) => /\.(ts|tsx|js|mjs|json)$/.test(f) && !f.startsWith("assets/") && !f.startsWith(".codapple/"));
   for (const f of files) {
     const out = join(into, f);
     mkdirSync(dirname(out), { recursive: true });
-    writeFileSync(out, execFileSync("git", ["show", `${commit}:${f}`], { cwd: dir, maxBuffer: 64 * 1024 * 1024 }));
+    writeFileSync(out, execFileSync("git", ["show", `${commit}:./${f}`], { cwd: dir, maxBuffer: 64 * 1024 * 1024 }));
   }
   return files;
 }
 
 export function fileAt(dir: string, commit: string, path: string): string | null {
   try {
-    return git(dir, ["show", `${commit}:${path}`]);
+    return git(dir, ["show", `${commit}:./${path}`]);
   } catch {
     return null;
   }
@@ -169,7 +230,8 @@ export function initWork(dir: string, info: WorkInfo): string {
   writeFileSync(join(root, ".gitignore"), `${LOCAL_DIR}/\n`);
   const starter = readFileSync(join(KINDS_DIR, kind.id, "starter-tea.ts"), "utf8");
   writeFileSync(join(root, SKETCH_FILE), starter.replace(/^const WORK = .*$/m, `const WORK = { width: ${info.width}, height: ${info.height} };`));
-  if (!existsSync(join(root, ".git"))) git(root, ["init", "-q", "-b", "main"]);
+  // In a studio the repository is the studio's; a work on its own gets one.
+  if (studioOf(root) === null && !existsSync(join(root, ".git"))) git(root, ["init", "-q", "-b", "main"]);
   const commit = commitPaths(root, `init: ${kind.title.toLowerCase()}, "${info.title}"`);
   if (info.intention.trim() !== "") {
     appendEntry(root, { type: "message", id: newId("m"), thread: newId("t"), by: "person", parts: [{ text: info.intention }], marks: [] }, { commit });

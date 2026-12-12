@@ -13,6 +13,7 @@ import { startApp } from "./tea.js";
 import type { Dispatch } from "./tea.js";
 import { makeVoice } from "./voice.js";
 import type { Voice } from "./voice.js";
+import { at } from "./base.js";
 
 const KEEP = "codapple:model";
 /**
@@ -54,7 +55,7 @@ function run(e: Effect, dispatch: Dispatch<Msg>, model: () => Model): void {
     case "http":
       httpQueue = httpQueue.then(async () => {
         try {
-          const res = await fetch(e.path, { method: e.method, headers: { "content-type": "application/json" }, ...(e.body === undefined ? {} : { body: JSON.stringify(e.body) }) });
+          const res = await fetch(at(e.path), { method: e.method, headers: { "content-type": "application/json" }, ...(e.body === undefined ? {} : { body: JSON.stringify(e.body) }) });
           dispatch({ type: "reply", id: e.id, ok: res.ok, data: await res.json() });
         } catch (error) {
           dispatch({ type: "reply", id: e.id, ok: false, data: { error: String(error) } });
@@ -67,7 +68,7 @@ function run(e: Effect, dispatch: Dispatch<Msg>, model: () => Model): void {
           await voice?.whenStopped();
           const blob = voice?.take();
           if (blob === null || blob === undefined) throw new Error("no recording");
-          const res = await fetch(e.path, { method: "POST", headers: { "content-type": blob.type || "audio/webm" }, body: blob });
+          const res = await fetch(at(e.path), { method: "POST", headers: { "content-type": blob.type || "audio/webm" }, body: blob });
           dispatch({ type: "reply", id: e.id, ok: res.ok, data: await res.json() });
         } catch (error) {
           dispatch({ type: "reply", id: e.id, ok: false, data: { error: String(error) } });
@@ -85,7 +86,7 @@ function run(e: Effect, dispatch: Dispatch<Msg>, model: () => Model): void {
     case "devAnswer": {
       const app = (window as unknown as { codapple: { log: () => unknown[] } }).codapple;
       const data = e.what === "state" ? model() : app.log().slice(-500);
-      void fetch("/api/dev/answer", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: e.id, data }) });
+      void fetch(at("/api/dev/answer"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: e.id, data }) });
       return;
     }
     case "focusComposer":
@@ -140,7 +141,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 function connect(): void {
-  const source = new EventSource("/events");
+  const source = new EventSource(at("/events"));
   source.onmessage = (e) => app.dispatch({ type: "server", event: JSON.parse(String(e.data)) as ServerEvent });
   source.onerror = () => app.dispatch({ type: "connection", state: "lost" });
 }

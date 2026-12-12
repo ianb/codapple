@@ -150,3 +150,6 @@ button { font: inherit; color: inherit; }
 .mark .badge { transition: transform 0.12s; transform-box: fill-box; transform-origin: center; }
 .mark.hot .badge { transform: scale(1.4); }
 .chip.hot { outline: 2px solid currentColor; outline-offset: 1px; }
+
+.topbar .studio { color: var(--muted); text-decoration: none; margin-right: -4px; }
+.topbar .studio:hover { color: var(--ink, #222); text-decoration: underline; }

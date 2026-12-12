@@ -13,6 +13,7 @@ import { composerParts } from "./model.js";
 import { sameMessage } from "./update.js";
 import type { Commit } from "../../shared/protocol.js";
 import { SketchHost } from "./sketch-host.js";
+import { at } from "../base.js";
 
 type D = Dispatch<Msg>;
 
@@ -413,7 +414,7 @@ function MessageView({ msg, focus, d, numbers, hover, shown }: { msg: MessageEnt
           if ("end" in p) return <span key={i} class="chip span-end" title="the words before this were said while drawing it">/{numbers.get(p.end)}</span>;
           return (
             <figure key={i}>
-              <img src={`/${p.image}`} alt={p.caption ?? ""} />
+              <img src={at(`/${p.image}`)} alt={p.caption ?? ""} />
               {p.caption !== undefined && <figcaption>{p.caption}</figcaption>}
             </figure>
           );
@@ -675,6 +676,12 @@ function TopBar({ m, d }: { m: Model; d: D }): JSX.Element {
   const w = m.work!;
   return (
     <div class="topbar">
+      {/* In a studio: back to its front page (the drawings, and a new one). */}
+      {w.studio != null && (
+        <a class="studio" href="/" title="All drawings; start a new one">
+          {w.studio} /
+        </a>
+      )}
       <span class="title">{w.info.title}</span>
       <span class="kind">{m.kind?.title}</span>
       {/* The page's link to the server: said only when it is down (it reconnects by itself). */}

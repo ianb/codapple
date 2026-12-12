@@ -25,6 +25,8 @@ export type WorkSnapshot = {
   history: Commit[];
   sketch: SketchState;
   agent: AgentStatus;
+  /** The studio's title, when the work is one of a studio's (its page links back to the studio's front page). */
+  studio?: string | null;
 };
 
 export type ServerEvent =

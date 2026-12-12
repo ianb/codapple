@@ -65,6 +65,8 @@ the person's (the page does these):
 
   log                           every thread, in short
   serve [work] [--port n] [--agent external|mock|claude|codex]   run the page (src/server)
+  serve <studio> [--studio]     a studio (a folder with studio.json): one repository, a drawing per
+                                folder; the front page lists them and starts new ones. --studio makes one
   dev <tool> …                  development tools: codapple dev help`;
 
 export class UsageError extends Error {

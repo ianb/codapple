@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Entry, Thread } from "../shared/journal.js";
 import { openThreads, plainText, threads } from "../shared/journal.js";
-import { appendEntry, localDir, readJournal, SKETCH_FILE } from "../node/work.js";
+import { appendEntry, localDir, readJournal, SKETCH_FILE, studioOf } from "../node/work.js";
 import type { Logger } from "./log.js";
 
 export type AgentName = "external" | "mock" | "claude" | "codex";
@@ -189,7 +189,8 @@ export function activity(r: Record<string, unknown>): string | null {
 type AgentCli = {
   name: string;
   bin: string;
-  args: (prompt: string, session: string) => string[];
+  /** Its arguments; `studio` is the studio folder the work is in, if any (the agent may read it all). */
+  args: (prompt: string, session: string, studio: string | null) => string[];
   env?: () => Record<string, string>;
   read: (r: Record<string, unknown>) => { session?: string; doing?: string | null; keep?: boolean };
 };
@@ -208,7 +209,7 @@ function cliAgent(ctx: AgentContext, cli: AgentCli): AgentAdapter {
     const env = { ...process.env, PATH: `${shimDir(ctx.dir)}:${process.env["PATH"] ?? ""}`, ...(cli.env?.() ?? {}) };
     ctx.log.info(`agent.${cli.name}-start`, { resume: session !== "" });
     ctx.status({ running: true, detail: `${cli.name} is working` });
-    const proc = spawn(cli.bin, cli.args(prompt, session), { cwd: ctx.dir, env, stdio: ["ignore", "pipe", "pipe"] });
+    const proc = spawn(cli.bin, cli.args(prompt, session, studioOf(ctx.dir)), { cwd: ctx.dir, env, stdio: ["ignore", "pipe", "pipe"] });
     child = proc;
     let buffer = "";
     proc.stdout?.on("data", (d: Buffer) => {
@@ -262,7 +263,7 @@ function cliAgent(ctx: AgentContext, cli: AgentCli): AgentAdapter {
 const CLAUDE: AgentCli = {
   name: "claude",
   bin: "claude",
-  args: (prompt, session) => [
+  args: (prompt, session, studio) => [
     "-p",
     prompt,
     "--output-format",
@@ -273,6 +274,8 @@ const CLAUDE: AgentCli = {
     "--allowedTools",
     "Bash(codapple:*),Read,Edit,Write,Glob,Grep",
     ...(session === "" ? [] : ["--resume", session]),
+    // In a studio: the whole studio, so it can read the other drawings and the shared instructions.
+    ...(studio === null ? [] : ["--add-dir", studio]),
   ],
   read: (r) => ({
     ...(r["type"] === "system" && r["subtype"] === "init" && typeof r["session_id"] === "string" ? { session: r["session_id"] } : {}),
@@ -314,8 +317,8 @@ function codexCli(dir: string): AgentCli {
     bin: "codex",
     args: (prompt, session) => (session === "" ? ["exec", ...sandbox, "-C", dir, prompt] : ["exec", "resume", ...sandbox, session, prompt]),
     env: () => {
-      const info = JSON.parse(readFileSync(join(localDir(dir), "server.json"), "utf8")) as { port: number };
-      return { CODAPPLE_SERVER: `http://127.0.0.1:${info.port}` };
+      const info = JSON.parse(readFileSync(join(localDir(dir), "server.json"), "utf8")) as { url: string };
+      return { CODAPPLE_SERVER: info.url.replace(/\/$/, "") };
     },
     read: (r) => ({
       ...(r["type"] === "thread.started" && typeof r["thread_id"] === "string" ? { session: r["thread_id"] } : {}),

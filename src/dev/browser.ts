@@ -51,6 +51,8 @@ export async function open(url: string, opts: { width?: number; height?: number;
 export async function settled(page: Page, timeout = 15000): Promise<void> {
   await page.waitForFunction(
     () => {
+      // A plain page (a studio's front page) has no app: loaded is settled.
+      if (document.getElementById("app") === null) return document.readyState === "complete";
       const app = (window as unknown as { codapple?: { model: () => { work: unknown; layersShown: { render: boolean } } } }).codapple;
       if (app === undefined || app.model().work === null) return false;
       if (!app.model().layersShown.render) return true;

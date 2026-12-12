@@ -7,6 +7,7 @@
 import { render } from "preact";
 import type { ComponentChild } from "preact";
 import type { ClientLogRecord } from "../shared/protocol.js";
+import { at } from "./base.js";
 
 export type Dispatch<Msg> = (msg: Msg) => void;
 
@@ -89,8 +90,8 @@ export function startApp<Model, Msg, Effect>(spec: AppSpec<Model, Msg, Effect>):
   window.addEventListener("pagehide", () => {
     if (unsent.length === 0) return;
     const body = JSON.stringify(unsent);
-    if (body.length > 60000 || !navigator.sendBeacon("/api/client-log", new Blob([body], { type: "application/json" }))) {
-      void fetch("/api/client-log", { method: "POST", headers: { "content-type": "application/json" }, body, keepalive: true });
+    if (body.length > 60000 || !navigator.sendBeacon(at("/api/client-log"), new Blob([body], { type: "application/json" }))) {
+      void fetch(at("/api/client-log"), { method: "POST", headers: { "content-type": "application/json" }, body, keepalive: true });
     }
     unsent = [];
   });
@@ -98,7 +99,7 @@ export function startApp<Model, Msg, Effect>(spec: AppSpec<Model, Msg, Effect>):
     if (unsent.length === 0) return;
     const batch = unsent;
     unsent = [];
-    void fetch("/api/client-log", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(batch) }).catch(() => {
+    void fetch(at("/api/client-log"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(batch) }).catch(() => {
       unsent = [...batch, ...unsent];
     });
   }, 1000);
