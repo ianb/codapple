@@ -177,3 +177,9 @@ button { font: inherit; color: inherit; }
 /* The agent changed here (engine or model): a rule across the conversation. */
 .agent-break { display: flex; align-items: center; gap: 8px; margin: 14px 0 10px; color: #868e96; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
 .agent-break::before, .agent-break::after { content: ""; flex: 1; border-top: 2px solid #ced4da; }
+
+/* The drawing swaps without a blank: a new build mounts hidden over the old one, which greys while it waits. */
+.sketch-layer { position: absolute; inset: 0; }
+.sketch-layer.incoming { opacity: 0; }
+.sketch-layer.stale { filter: grayscale(0.7) brightness(1.08); opacity: 0.55; transition: filter 0.3s 0.15s, opacity 0.3s 0.15s; }
+/* (The grey waits 150 ms, so a quick swap does not flash.) */
