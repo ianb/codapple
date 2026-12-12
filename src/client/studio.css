@@ -31,7 +31,6 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: 
 .layers { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 6px 0; font-size: 13px; }
 .layer { display: inline-flex; align-items: center; gap: 4px; }
 .swatch { width: 11px; height: 11px; border-radius: 3px; border: 1px solid rgb(0 0 0 / 15%); }
-.kind a { font-size: 13px; color: var(--agent); }
 
 .chat { display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--line); background: #faf7f2; }
 .chat-head { display: flex; align-items: center; gap: 7px; padding: 12px 14px; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--muted); white-space: nowrap; }

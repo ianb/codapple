@@ -164,7 +164,7 @@ function Studio({ s }: { s: StudioState }): JSX.Element {
         ))}
         <section class="kinds">
           <h2>Starting points</h2>
-          <p class="note">What a new drawing begins as, by kind: its size, the paint layers you mark with, and the starter sketch its agent builds on.</p>
+          <p class="note">What a new drawing can be: its size, and the paint layers you mark it with. Ask the studio agent what a kind starts from.</p>
           <div class="kind-list">
             {s.kinds.map((k) => (
               <div key={k.id} class="kind">
@@ -180,9 +180,6 @@ function Studio({ s }: { s: StudioState }): JSX.Element {
                     </span>
                   ))}
                 </div>
-                <a href={`/template/${k.id}`} target="_blank" rel="noreferrer">
-                  starter sketch
-                </a>
               </div>
             ))}
           </div>
