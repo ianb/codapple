@@ -77,7 +77,7 @@ shown together in time order (`conversation()` in `src/shared/journal.ts`).
 The page shows where the agent stands (waiting, working, asking) and nothing
 for done; there is no accept. The states remain how the agent knows what is
 still owed. The person's text keeps its line breaks; the agent's is Markdown,
-rendered as elements (`src/client/app/markdown.tsx`), never as HTML.
+rendered by marked and cleaned by DOMPurify (`src/client/app/markdown.tsx`).
 
 ### Voice
 

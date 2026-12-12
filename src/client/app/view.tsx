@@ -411,7 +411,7 @@ function MessageView({ msg, focus, d, numbers, hover, shown }: { msg: MessageEnt
       <div class="body">
         {msg.parts.map((p, i) => {
           // The agent writes Markdown; the person's text keeps its line breaks as typed.
-          if ("text" in p) return msg.by === "agent" ? <Fragment key={i}>{markdown(p.text, `p${i}`)}</Fragment> : <span key={i} class="typed">{p.text}</span>;
+          if ("text" in p) return msg.by === "agent" ? <Fragment key={i}>{markdown(p.text)}</Fragment> : <span key={i} class="typed">{p.text}</span>;
           if ("mark" in p) {
             const mark = msg.marks.find((k) => k.id === p.mark);
             return (
