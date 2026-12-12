@@ -568,3 +568,9 @@ test("clicking a mark's chip pans it toward the middle and lights it for a momen
   const b = fold(a.m, [{ type: "flashEnd", mark: "k-9" }]);
   assert.equal(b.m.flashMark, null);
 });
+
+test("the Use tool leaves the pointer to the drawing: no marks, no strokes", () => {
+  const a = fold(plain(), [{ type: "tool", tool: { mode: "use" } }, ptr("down", 10, 10, 0), ptr("move", 50, 50, 10), ptr("up", 50, 50, 20)]);
+  assert.deepEqual(a.m.composer.marks, []);
+  assert.equal(a.m.gesture, null);
+});

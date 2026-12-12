@@ -15,7 +15,9 @@ export type Tool =
   | { mode: "paint"; layer: string; erase: boolean }
   | { mode: "mark"; shape: MarkShape }
   | { mode: "label" }
-  | { mode: "pan" };
+  | { mode: "pan" }
+  /** Pass through: clicks and drags go to the drawing itself (its switches, its own interactions), and make no marks. */
+  | { mode: "use" };
 
 export type View = { x: number; y: number; scale: number };
 

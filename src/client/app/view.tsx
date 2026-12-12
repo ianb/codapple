@@ -164,7 +164,8 @@ function Stage({ m, d, shownMarks }: { m: Model; d: D; shownMarks: Shown[] }): J
     return [e.clientX - r.left, e.clientY - r.top];
   };
   const pointer = (phase: "down" | "move" | "up") => (e: PointerEvent) => {
-    if (phase === "down") (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    // Capturing would take the click from the drawing: the Use tool leaves the pointer to it (a middle-button pan still captures).
+    if (phase === "down" && (tool.mode !== "use" || e.button === 1)) (e.currentTarget as Element).setPointerCapture(e.pointerId);
     const [x, y] = toStage(e);
     d({ type: "pointer", phase, x, y, t: now(), button: e.button, shift: e.shiftKey });
   };
@@ -201,9 +202,9 @@ function Stage({ m, d, shownMarks }: { m: Model; d: D; shownMarks: Shown[] }): J
   // Lit: the mark whose chip is hovered, or every mark of the hovered message.
   const isHot = (s: Shown): boolean => s.mark.id === m.hoverMark || s.mark.id === m.flashMark || (s.message !== null && s.message === m.hoverMessage);
   const anyHot = shownMarks.some(isHot);
-  const cursor = tool.mode === "pan" || g?.kind === "pan" ? "grab" : tool.mode === "label" ? "text" : "crosshair";
+  const cursor = tool.mode === "pan" || g?.kind === "pan" ? "grab" : tool.mode === "label" ? "text" : tool.mode === "use" ? "default" : "crosshair";
   return (
-    <div class={`stage ${past !== null ? "past" : ""}`} ref={ref} style={{ cursor: past !== null ? "default" : cursor }} onPointerDown={pointer("down")} onPointerMove={pointer("move")} onPointerUp={pointer("up")} onPointerLeave={() => d({ type: "pointer", phase: "leave", x: 0, y: 0, t: now() })}>
+    <div class={`stage ${past !== null ? "past" : ""} ${tool.mode === "use" && past === null ? "use" : ""}`} ref={ref} style={{ cursor: past !== null ? "default" : cursor }} onPointerDown={pointer("down")} onPointerMove={pointer("move")} onPointerUp={pointer("up")} onPointerLeave={() => d({ type: "pointer", phase: "leave", x: 0, y: 0, t: now() })}>
       <div class="sheet" style={{ width: `${info.width}px`, height: `${info.height}px`, transform: `translate(${m.view.x}px, ${m.view.y}px) scale(${scale})` }}>
         <div class="base" style={{ background: kind.base.color }} />
         {m.layersShown.render && shownSketch !== "" && <SketchHost version={shownSketch} width={info.width} height={info.height} d={d} />}
@@ -365,6 +366,7 @@ function Toolbar({ m, d }: { m: Model; d: D }): JSX.Element {
         {btn({ mode: "label" }, <><span class="glyph">A</span>Label</>, "Name a place")}
       </div>
       <div class="group">
+        {btn({ mode: "use" }, <><span class="glyph">↖</span>Use</>, "Use the drawing: clicks go to it (its switches and controls), not into your message")}
         {btn({ mode: "pan" }, <><span class="glyph">✋</span>Pan</>, "Pan (or scroll; pinch or ⌘-scroll to zoom)")}
         <div class="row">
           <button class="tool icon" title="Undo, in your message: typing, strokes, marks (⌘Z)" disabled={m.undo.length === 0} onClick={() => d({ type: "undo" })}>
@@ -634,11 +636,31 @@ function Conversation({ m, d, entries }: { m: Model; d: D; entries: readonly Ent
   // The conversation reads from the bottom: it opens on the latest, and follows new messages while you are at the bottom.
   const scroller = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
+  // Where the page last scrolled it to: a scroll event can arrive after the content grew, and only a move above this is the person's.
+  const pinned = useRef(0);
   const count = talk.messages.length + talk.states.length + (progress === undefined ? 0 : 1);
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (el !== null && atBottom.current) el.scrollTop = el.scrollHeight;
+    if (el !== null && atBottom.current) {
+      el.scrollTop = el.scrollHeight;
+      pinned.current = el.scrollTop;
+    }
   }, [count]);
+  // Content that grows later (an image loading) keeps the bottom in view too, if that is where you were.
+  useEffect(() => {
+    const el = scroller.current;
+    if (el === null) return;
+    const follow = (): void => {
+      if (atBottom.current) {
+        el.scrollTop = el.scrollHeight;
+        pinned.current = el.scrollTop;
+      }
+    };
+    // Whatever grows it (an image loading, a message's HTML), from the first render on.
+    const watch = new ResizeObserver(follow);
+    if (el.firstElementChild !== null) watch.observe(el.firstElementChild);
+    return () => watch.disconnect();
+  }, []);
   return (
     <div class="conversation">
       <div class="agent-line">
@@ -652,10 +674,17 @@ function Conversation({ m, d, entries }: { m: Model; d: D; entries: readonly Ent
         ref={scroller}
         onScroll={(e) => {
           const el = e.currentTarget;
-          atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+          const near = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+          atBottom.current = near || (atBottom.current && el.scrollTop >= pinned.current - 2);
+          if (atBottom.current && !near) {
+            el.scrollTop = el.scrollHeight;
+            pinned.current = el.scrollTop;
+          }
         }}
       >
-        <ChatView t={talk.messages.length === 0 ? undefined : talk} d={d} m={m} breaks={entries.filter((e): e is AgentEntry => e.type === "agent")} />
+        <div class="talk">
+          <ChatView t={talk.messages.length === 0 ? undefined : talk} d={d} m={m} breaks={entries.filter((e): e is AgentEntry => e.type === "agent")} />
+        </div>
       </div>
       {m.past === null && <Composer m={m} d={d} />}
     </div>

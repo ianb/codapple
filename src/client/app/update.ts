@@ -154,6 +154,8 @@ export function update(m: Model, msg: Msg): Result {
       if (msg.phase === "leave") return [{ ...m, hover: null }, []];
       // In history the canvas is for looking.
       if (m.past !== null) return [m, []];
+      // Pass through: the drawing has the pointer (a middle-button drag still pans).
+      if (m.tool.mode === "use" && m.gesture === null && !(msg.phase === "down" && msg.button === 1)) return [m, []];
       if (msg.phase === "down") {
         if (m.past !== null) return [m, []];
         const pan = m.tool.mode === "pan" || msg.button === 1;

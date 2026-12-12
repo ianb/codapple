@@ -189,3 +189,9 @@ button { font: inherit; color: inherit; }
 .flash-ring.ring-1 { animation-delay: 0.25s; }
 @keyframes flash-ring { from { transform: scale(0.6); opacity: 1; } to { transform: scale(3.2); opacity: 0; } }
 .message .chip { cursor: pointer; }
+
+/* The Use tool: the drawing takes the pointer. */
+.stage.use .sketch-host { pointer-events: auto; }
+
+/* The conversation follows its own bottom; the browser's scroll anchoring would hold it up as images load. */
+.conversation .threads { overflow-anchor: none; }
