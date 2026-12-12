@@ -99,9 +99,38 @@ export type MessageEntry = Base & {
   parts: Part[];
   marks: Mark[];
   speech?: Speech;
+  /** What the person was looking at when they sent it (`SeenView`); missing in messages from before views were kept. */
+  view?: SeenView;
   /** Written by the studio's agent on the person's behalf (`codapple studio tell`), not typed by them. */
   via?: "studio";
 };
+
+/**
+ * A view of the drawing: the work point at the top left of the window (`x`,
+ * `y`), screen pixels per work unit (`scale`), and the window's size in screen
+ * pixels. It shows the work from x to x + width / scale, y to y + height / scale.
+ * A drawing that declares a text param \`view\` is given it as "x y scale" and
+ * its canvas is the window; `codapple render --view` renders one.
+ */
+export type SeenView = { x: number; y: number; scale: number; width: number; height: number };
+
+const round = (n: number, places: number): number => Math.round(n * 10 ** places) / 10 ** places;
+
+/** A view as the drawing's \`view\` param gets it: "x y scale". */
+export function viewParam(v: SeenView): string {
+  return `${round(v.x, 1)} ${round(v.y, 1)} ${round(v.scale, 4)}`;
+}
+
+/** The `codapple render` flags that render a view as it was seen. */
+export function viewFlags(v: SeenView): string {
+  return `--view "${viewParam(v)}" --size ${Math.round(v.width)}x${Math.round(v.height)}`;
+}
+
+/** What a view shows, in work units, for people and agents: "x 120–480, y 300–900, zoom 2.5×". */
+export function describeView(v: SeenView): string {
+  const r = (n: number): number => Math.round(n);
+  return `x ${r(v.x)}–${r(v.x + v.width / v.scale)}, y ${r(v.y)}–${r(v.y + v.height / v.scale)}, zoom ${round(v.scale, 2)}×`;
+}
 
 export type StateEntry = Base & { type: "state"; thread: string; by: Who; action: Action; to: State; note?: string };
 

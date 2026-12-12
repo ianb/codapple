@@ -218,7 +218,10 @@ function Stage({ m, d, shownMarks }: { m: Model; d: D; shownMarks: Shown[] }): J
     <div class={`stage ${past !== null ? "past" : ""} ${tool.mode === "pan" && past === null ? "use" : ""}`} ref={ref} style={{ cursor: past !== null ? "default" : cursor }} onPointerDown={pointer("down")} onPointerMove={pointer("move")} onPointerUp={pointer("up")} onPointerLeave={() => d({ type: "pointer", phase: "leave", x: 0, y: 0, t: now() })}>
       <div class="sheet" style={{ width: `${info.width}px`, height: `${info.height}px`, transform: `translate(${m.view.x}px, ${m.view.y}px) scale(${scale})` }}>
         <div class="base" style={{ background: kind.base.color }} />
-        {m.layersShown.render && shownSketch !== "" && <SketchHost version={shownSketch} width={info.width} height={info.height} d={d} />}
+      </div>
+      {/* In the stage, not the sheet: a drawing that draws the view itself is the stage's size; the host places each figure. */}
+      {m.layersShown.render && shownSketch !== "" && <SketchHost version={shownSketch} width={info.width} height={info.height} view={m.view} stage={m.stage} d={d} />}
+      <div class="sheet over" style={{ width: `${info.width}px`, height: `${info.height}px`, transform: `translate(${m.view.x}px, ${m.view.y}px) scale(${scale})` }}>
         {m.labelDraft !== null && (
           // Keyed by place, so each draft is its own input and its blur names it.
           <input

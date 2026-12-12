@@ -2,7 +2,7 @@
 // synchronous: no DOM, no clock, no randomness (time comes in on messages; ids
 // come from the session and a counter), so a page's log replays to the same
 // state in Node and in a browser.
-import type { Mark, Shape, Vec2 } from "../../shared/journal.js";
+import type { Mark, SeenView, Shape, Vec2 } from "../../shared/journal.js";
 import { CHAT_THREAD, shapeCenter } from "../../shared/journal.js";
 import { KINDS } from "../../shared/kinds.js";
 import type { SketchState, TranscribeResult, WorkSnapshot } from "../../shared/protocol.js";
@@ -30,6 +30,14 @@ function refit(m: Model): Model {
 }
 
 const VIEW_MARGIN = 20;
+
+/** What the stage shows, as a view of the work (`SeenView`): null until the stage has a size. */
+export function seenView(m: Pick<Model, "stage" | "view">): SeenView | null {
+  if (m.stage === null) return null;
+  const { x, y, scale } = m.view;
+  // (+ 0 turns -0 into 0.)
+  return { x: -x / scale + 0, y: -y / scale + 0, scale, width: m.stage.width, height: m.stage.height };
+}
 
 /**
  * A view the picture cannot leave: no smaller than fits the stage, and on each
@@ -288,7 +296,8 @@ export function update(m: Model, msg: Msg): Result {
       if (parts.every((p) => "text" in p && p.text.trim() === "")) return [m, []];
       const [id, m2] = fresh(m, "req");
       // A drawing has one conversation: everything goes to it.
-      const body = { thread: CHAT_THREAD, parts, marks: c.marks, ...(c.speech === null ? {} : { speech: c.speech }) };
+      const seen = seenView(m);
+      const body = { thread: CHAT_THREAD, parts, marks: c.marks, ...(c.speech === null ? {} : { speech: c.speech }), ...(seen === null ? {} : { view: seen }) };
       return [
         { ...m2, composer: { ...EMPTY_COMPOSER, thread: c.thread, gen: c.gen + 1 }, undo: [], redo: [], typing: false, pending: { ...m2.pending, [id]: "message" }, unsent: { ...m2.unsent, [id]: c } },
         [{ type: "http", id, method: "POST", path: "/api/message", body }],

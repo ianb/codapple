@@ -1,7 +1,7 @@
 // What the server and the page say to each other. The server pushes events
 // over one EventSource (`GET /events`); the page sends requests as JSON POSTs.
 // Shared so both sides type-check against the same shapes.
-import type { Entry, Mark, Part, Speech } from "./journal.js";
+import type { Entry, Mark, Part, SeenView, Speech } from "./journal.js";
 import type { WorkInfo } from "./work.js";
 
 export type Commit = { sha: string; at: string; subject: string };
@@ -45,7 +45,7 @@ export type ServerEvent =
   /** A development tool asks the page for its state; the page answers with POST /api/dev/answer. */
   | { type: "dev-request"; id: string; what: "state" | "log" };
 
-export type PostMessage = { thread?: string; parts: Part[]; marks: Mark[]; speech?: Speech };
+export type PostMessage = { thread?: string; parts: Part[]; marks: Mark[]; speech?: Speech; view?: SeenView };
 export type PostAction = { thread: string; action: "accept" | "close" };
 
 /** One word of a transcript with its time in ms from the recording's start. */

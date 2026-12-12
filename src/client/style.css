@@ -44,7 +44,9 @@ button { font: inherit; color: inherit; }
 .sheet > * { position: absolute; left: 0; top: 0; }
 .base { width: 100%; height: 100%; }
 .sketch-host canvas { display: block; }
-.sketch-host { pointer-events: none; }
+.sketch-host { pointer-events: none; position: absolute; inset: 0; }
+.sheet.over { box-shadow: none; pointer-events: none; }
+.sheet.over > * { pointer-events: auto; }
 /* The conversation's marks over the drawing: never in the way of a click or a stroke. */
 .overlay { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .label-input { transform: translate(-50%, -50%); font: 600 18px Georgia, serif; padding: 2px 6px; border: 1px solid var(--accent); border-radius: 4px; width: 180px; text-align: center; }
@@ -179,7 +181,7 @@ button { font: inherit; color: inherit; }
 .agent-break::before, .agent-break::after { content: ""; flex: 1; border-top: 2px solid #ced4da; }
 
 /* The drawing swaps without a blank: a new build mounts hidden over the old one, which greys while it waits. */
-.sketch-layer { position: absolute; inset: 0; }
+.sketch-layer { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .sketch-layer.incoming { opacity: 0; }
 .sketch-layer.stale { filter: grayscale(0.7) brightness(1.08); opacity: 0.55; transition: filter 0.3s 0.15s, opacity 0.3s 0.15s; }
 /* (The grey waits 150 ms, so a quick swap does not flash.) */

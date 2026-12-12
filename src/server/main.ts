@@ -599,6 +599,7 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
         parts: post.parts,
         marks: post.marks,
         ...(post.speech === undefined ? {} : { speech: post.speech }),
+        ...(post.view === undefined ? {} : { view: post.view }),
       }) as MessageEntry;
       const action = existing === undefined ? null : replyAction(existing.state);
       if (existing !== undefined && action !== null) {

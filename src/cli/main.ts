@@ -10,8 +10,8 @@ import { overlaySketch, shownMarks } from "../node/overlay.js";
 import { createRequire } from "node:module";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import type { Action, MessageEntry, Thread, Who } from "../shared/journal.js";
-import { author, authorLine, CHAT_THREAD, JournalError, markNumbers, openThreads, replyAction, transition } from "../shared/journal.js";
+import type { Action, MessageEntry, SeenView, Thread, Who } from "../shared/journal.js";
+import { author, authorLine, CHAT_THREAD, describeView, JournalError, markNumbers, openThreads, replyAction, transition, viewFlags } from "../shared/journal.js";
 import { MarkupError, formatMessage, parseMarkup } from "../shared/markup.js";
 import { KINDS, kindOf } from "../shared/kinds.js";
 import {
@@ -56,9 +56,12 @@ the agent's:
   progress <text> [--thread t]  what you are doing now (shown live)
   resize <W>x<H>                 change the drawing's size: work.json and the sketch's WORK line, checked and
                                 committed together
-  render [--thread t] [--out dir]
+  render [--thread t] [--view "x y scale" [--size WxH]] [--out dir]
                                 render the sketch with dapple; prints the frame's path. --thread draws that
-                                thread's marks (strokes too) over it, numbered as the person sees them
+                                thread's marks (strokes too) over it, numbered as the person sees them.
+                                --view renders a drawing that draws views (a text param "view") as seen
+                                from work point x,y at the top left, scale screen px per work unit, in a
+                                WxH window (default 1200x800); a message's "seen at" line gives the flags
 
 the person's (the page does these):
   init <dir> [--kind map|picture] [--title t] [--intention text] [--size WxH]
@@ -108,7 +111,7 @@ export function commitSubject(text: string): string {
 
 function threadLine(t: Thread): string {
   const last = t.messages.at(-1);
-  return JSON.stringify({ thread: t.id, state: t.state, title: t.title, ...(last ? { last: { by: authorLine(last), text: formatMessage(last), ...(last.speech !== undefined && last.speech.stt !== "live" ? { heardLive: last.speech.live } : {}) } } : {}) });
+  return JSON.stringify({ thread: t.id, state: t.state, title: t.title, ...(last ? { last: { by: authorLine(last), text: formatMessage(last), ...(last.speech !== undefined && last.speech.stt !== "live" ? { heardLive: last.speech.live } : {}), ...(last.by === "person" && last.view !== undefined ? { seenAt: describeView(last.view), renderSeen: `codapple render ${viewFlags(last.view)}` } : {}) } } : {}) });
 }
 
 /** For a spoken message: the browser's live transcript, a second hearing of the same words (where it differs, one of them misheard). */
@@ -117,11 +120,17 @@ function heardLive(m: MessageEntry): string {
   return `\n      (the browser's live transcript heard: "${m.speech.live.trim()}")`;
 }
 
+/** Where the person was looking: the part of the work on their screen, and the render that shows it. */
+function seenAt(m: MessageEntry): string {
+  if (m.by !== "person" || m.view === undefined) return "";
+  return `\n      (seen at ${describeView(m.view)}; to see it: codapple render ${viewFlags(m.view)})`;
+}
+
 function printThread(t: Thread, full: boolean): void {
   console.log(`\n${t.id} [${t.state}] ${t.title}`);
   const numbers = markNumbers(t.messages);
   const events = [
-    ...t.messages.map((m) => ({ at: m.at, line: `  ${authorLine(m)}: ${formatMessage(m, { full, numbers })}${heardLive(m)}` })),
+    ...t.messages.map((m) => ({ at: m.at, line: `  ${authorLine(m)}: ${formatMessage(m, { full, numbers })}${heardLive(m)}${seenAt(m)}` })),
     ...t.states.map((s) => ({ at: s.at, line: `  - ${s.by} ${s.action} -> ${s.to}${s.note ? `: ${s.note}` : ""}${s.commit ? ` @${s.commit.slice(0, 7)}` : ""}` })),
   ].sort((a, b) => a.at.localeCompare(b.at));
   for (const e of events) console.log(e.line);
@@ -215,8 +224,27 @@ export function dappleBin(): string {
  * thread, its marks (strokes and labels too) are drawn over the render,
  * numbered as the page shows them.
  */
-export function render(dir: string, opts: { out?: string; thread?: Thread } = {}): { frame: string; transcript: string; ok: boolean; output: string } {
-  const overlay = opts.thread !== undefined;
+/** The window `render --view` draws at when no --size is given. */
+const VIEW_SIZE = { width: 1200, height: 800 };
+
+/** `--view "x y scale"` and `--size WxH` as a view; a usage error names what is wrong. */
+export function parseView(text: string, size: string | undefined): SeenView {
+  const nums = text.trim().split(/[\s,]+/).map(Number);
+  const [x, y, scale] = nums;
+  if (nums.length !== 3 || nums.some((n) => !Number.isFinite(n)) || scale! <= 0) throw new UsageError(`--view takes "x y scale": the work point at the top left and screen pixels per work unit, as in --view "400 700 3"; not ${JSON.stringify(text)}`);
+  let width = VIEW_SIZE.width;
+  let height = VIEW_SIZE.height;
+  if (size !== undefined) {
+    const m = /^(\d+)x(\d+)$/.exec(size);
+    if (m === null || Number(m[1]) < 50 || Number(m[2]) < 50 || Number(m[1]) > 4000 || Number(m[2]) > 4000) throw new UsageError(`--size takes WxH, each 50 to 4000, as in --size 1200x800; not ${size}`);
+    width = Number(m[1]);
+    height = Number(m[2]);
+  }
+  return { x: x!, y: y!, scale: scale!, width, height };
+}
+
+export function render(dir: string, opts: { out?: string; thread?: Thread; view?: SeenView } = {}): { frame: string; transcript: string; ok: boolean; output: string } {
+  const overlay = opts.thread !== undefined || opts.view !== undefined;
   const dapple = (entry: string, outDir: string, typecheck: boolean): { frame: string; transcript: string; ok: boolean; output: string } => {
     const run = spawnSync(process.execPath, [dappleBin(), "run", entry, "--out", outDir, "--frames", "1", ...(typecheck ? [] : ["--no-typecheck"])], { encoding: "utf8" });
     const frames = existsSync(outDir) ? readdirSync(outDir).filter((f) => f.endsWith(".png")).sort() : [];
@@ -228,9 +256,9 @@ export function render(dir: string, opts: { out?: string; thread?: Thread } = {}
   // The overlay: a temporary wrapper sketch, private to this render, importing the work's sketch.
   const tmp = localDir(dir, "overlay", newId("o"));
   const entry = join(tmp, "overlay-tea.ts");
-  writeFileSync(entry, overlaySketch({ marks: opts.thread === undefined ? [] : shownMarks(opts.thread), kind: kindOf(readInfo(dir).kind) }));
+  writeFileSync(entry, overlaySketch({ marks: opts.thread === undefined ? [] : shownMarks(opts.thread), kind: kindOf(readInfo(dir).kind), ...(opts.view === undefined ? {} : { view: opts.view }) }));
   try {
-    return dapple(entry, resolve(opts.out ?? join(localDir(dir, "render"), "marked")), false);
+    return dapple(entry, resolve(opts.out ?? join(localDir(dir, "render"), opts.view !== undefined ? "view" : "marked")), false);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -298,6 +326,7 @@ export async function main(argv: string[]): Promise<void> {
       intention: { type: "string" },
       size: { type: "string" },
       out: { type: "string" },
+      view: { type: "string" },
       json: { type: "boolean" },
       full: { type: "boolean" },
       help: { type: "boolean", short: "h" },
@@ -412,7 +441,8 @@ export async function main(argv: string[]): Promise<void> {
       appendEntry(dir, { type: "progress", by: "agent", text: need(args, 1, "text").join(" "), ...(v.thread === undefined ? {} : { thread: v.thread }) });
       return;
     case "render": {
-      const r = render(dir, { ...(v.out === undefined ? {} : { out: v.out }), ...(v.thread === undefined ? {} : { thread: findThread(dir, v.thread) }) });
+      const view = v.view === undefined ? undefined : parseView(v.view, v.size);
+      const r = render(dir, { ...(v.out === undefined ? {} : { out: v.out }), ...(v.thread === undefined ? {} : { thread: findThread(dir, v.thread) }), ...(view === undefined ? {} : { view }) });
       if (!r.ok) {
         console.error(r.output);
         process.exitCode = 1;

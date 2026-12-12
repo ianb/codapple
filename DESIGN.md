@@ -79,6 +79,19 @@ for done; there is no accept. The states remain how the agent knows what is
 still owed. The person's text keeps its line breaks; the agent's is Markdown,
 rendered by marked and cleaned by DOMPurify (`src/client/app/markdown.tsx`).
 
+### Zoom and views
+
+Each message keeps the view it was sent from (`SeenView`: the work point at
+the stage's top left, the zoom, the stage's size), so the agent can tell a
+lake from an inlet on it; `codapple thread` prints it with the `render --view`
+flags that show the same window. Most drawings are one picture at the work's
+size, which zooming enlarges. A drawing that declares a text param `view`
+draws the view itself, for more detail closer in: its canvas is the stage,
+the page sets `view` to "x y scale" as the view moves and clips it to the
+work's edges (`src/client/app/sketch-host.tsx`), and a change in the stage's
+size mounts it again. "" is the whole work at its size, as `done` renders it.
+Experimental: every pan redraws the drawing.
+
 ### Voice
 
 The browser's speech recognizer gives live text while the person talks; the

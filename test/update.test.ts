@@ -150,6 +150,7 @@ test("composeText then send posts parts and marks in order and resets the compos
     thread: "chat",
     parts: [{ text: "castle " }, { mark: "k-s-0" }, { text: " and a road" }],
     marks: [{ id: "k-s-0", shape: { kind: "point", at: [7, 8] } }],
+    view: { x: 0, y: 0, scale: 1, width: 1000, height: 800 },
   });
   assert.deepEqual(a.m.composer.segments, [{ text: "" }]);
   assert.deepEqual(a.m.composer.marks, []);
@@ -166,7 +167,13 @@ test("everything is sent to the one conversation; an empty composer sends nothin
   const b = fold(plain(), [{ type: "composeText", index: 0, text: "  " }, { type: "send" }]);
   assert.deepEqual(b.fx, []);
   const c = fold(plain(), [{ type: "composeThread", thread: "t-9" }, { type: "composeText", index: 0, text: "hi" }, { type: "send" }]);
-  assert.deepEqual(http(c.fx)[0]!.body, { thread: "chat", parts: [{ text: "hi" }], marks: [] });
+  assert.deepEqual(http(c.fx)[0]!.body, { thread: "chat", parts: [{ text: "hi" }], marks: [], view: { x: 0, y: 0, scale: 1, width: 1000, height: 800 } });
+});
+
+test("a message keeps the view it was written in: the work point at the stage's top left and the zoom", () => {
+  const zoomed = { ...plain(), view: { x: -100, y: -50, scale: 2 }, fitted: false };
+  const a = fold(zoomed, [{ type: "composeText", index: 0, text: "this inlet" }, { type: "send" }]);
+  assert.deepEqual((http(a.fx)[0]!.body as { view: unknown }).view, { x: 50, y: 25, scale: 2, width: 1000, height: 800 });
 });
 
 test("a mark alone is enough to send; removing a mark drops it and merges text", () => {

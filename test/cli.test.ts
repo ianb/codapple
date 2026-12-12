@@ -1,10 +1,23 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Entry, MessageEntry, StateEntry } from "../src/shared/journal.js";
+
+/** A sketch that draws the view: a text param `view`, "x y scale", drawn under the camera. */
+const VIEW_SKETCH = `import type { DeepReadonly, Msg, ParamsDecl, ParamValues, RootDrawing, Util, View } from "@ianb/dapple";
+export const canvas = { width: 400, height: 300 };
+export const params = { view: { type: "text", default: "", panel: false } } as const satisfies ParamsDecl;
+export type Model = Record<string, never>;
+export function init(_u: Util): Model { return {}; }
+export function update(m: DeepReadonly<Model>, _msg: Msg, _u: Util): DeepReadonly<Model> { return m; }
+export function draw(v: View, _m: DeepReadonly<Model>, p: ParamValues<typeof params>): RootDrawing {
+  const [x, y, scale] = p.view === "" ? [0, 0, 1] : (p.view.split(" ").map(Number) as [number, number, number]);
+  return [v.at({ translate: [-x * scale, -y * scale], scale }, [v.rect(0, 0, 400, 300, { fill: "#cfe8ff" }), v.rect(100, 100, 100, 100, { fill: "#e03131" })])];
+}
+`;
 
 const BIN = new URL("../bin/codapple.js", import.meta.url).pathname;
 const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" };
@@ -152,6 +165,23 @@ test("done refuses a sketch that does not render, and commits nothing", () => {
   assert.match(r.stderr, /does not render/);
   assert.equal(git("rev-parse", "HEAD"), head);
   execFileSync("git", ["checkout", "sketch-tea.ts"], { cwd: work, env });
+});
+
+test("render --view: a drawing that draws views renders the window asked for; another is refused", () => {
+  const r = fail(["render", "--view", "0 0 2"]);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /does not draw views/);
+  assert.match(fail(["render", "--view", "0 0"]).stderr, /--view takes "x y scale"/);
+  const original = readFileSync(join(work, "sketch-tea.ts"), "utf8");
+  writeFileSync(join(work, "sketch-tea.ts"), VIEW_SKETCH);
+  try {
+    const frame = run(["render", "--view", "80 80 3", "--size", "300x200"]).trim().split("\n")[0]!;
+    const png = readFileSync(frame);
+    // The PNG's own size, from its header: the window, not the work.
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [300, 200]);
+  } finally {
+    writeFileSync(join(work, "sketch-tea.ts"), original);
+  }
 });
 
 test("strokes: a thread's strokes and labels in full, numbered as the person sees them", () => {
