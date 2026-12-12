@@ -16,7 +16,7 @@ importers:
         version: 0.25.12
       preact:
         specifier: ^11.3.0
-        version: 11.3.0
+        version: 11.3.0(preact-render-to-string@6.8.4)
       tsx:
         specifier: ^4.23.15
         version: 4.23.15
@@ -30,6 +30,9 @@ importers:
       playwright-core:
         specifier: ^1.66.0
         version: 1.66.0
+      preact-render-to-string:
+        specifier: ^6.8.4
+        version: 6.8.4(preact@11.3.0)
 
 packages:
 
@@ -488,6 +491,11 @@ packages:
     engines: {node: '>=20'}
     hasBin: true
 
+  preact-render-to-string@6.8.4:
+    resolution: {integrity: sha512-OsrJuD6MuGhgmrwdqjPU4iJaCLcgLLz9XUBVZmrjzqTgdLZ1dzlCOue+i2L4Tv9gSSw9rhTff5Zgu5lTfP4iZA==}
+    peerDependencies:
+      preact: '>=10 || >= 11.0.0-0'
+
   preact@11.3.0:
     resolution: {integrity: sha512-wVrk8JgYg6prRFvdGssPI+ZDFNKc5sAlihtovQ/9ZiLYgqctQMGCzlXuPUeYuAO7WwjTPLhvsrD+xMrHZqdKfg==}
     peerDependencies:
@@ -794,7 +802,13 @@ snapshots:
 
   playwright-core@1.66.0: {}
 
-  preact@11.3.0: {}
+  preact-render-to-string@6.8.4(preact@11.3.0):
+    dependencies:
+      preact: 11.3.0(preact-render-to-string@6.8.4)
+
+  preact@11.3.0(preact-render-to-string@6.8.4):
+    optionalDependencies:
+      preact-render-to-string: 6.8.4(preact@11.3.0)
 
   tsx@4.23.15:
     dependencies:

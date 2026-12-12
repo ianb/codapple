@@ -120,7 +120,7 @@ export function update(m: Model, msg: Msg): Result {
           const sameWork = m.workId === e.work.id;
           const tool = m.tool.mode === "paint" && kind !== null && !kind.layers.some((l) => l.id === (m.tool as { layer: string }).layer) ? { mode: "paint" as const, layer: kind.layers[0]!.id, erase: false } : m.tool;
           // A half-written message kept across a reload stays, if it was written on this work.
-          const fresh = sameWork ? m : { ...m, composer: EMPTY_COMPOSER, undo: [], redo: [], focus: null, panel: "threads" as const, fitted: true };
+          const fresh = sameWork ? m : { ...m, composer: EMPTY_COMPOSER, undo: [], redo: [], focus: CHAT_THREAD, panel: "chat" as const, fitted: true };
           return [refit({ ...fresh, workId: e.work.id, build: e.build, work: e.work, kind, tool, connection: "live" }), []];
         }
         case "entries":
@@ -271,10 +271,16 @@ export function update(m: Model, msg: Msg): Result {
     case "send": {
       const c = m.composer;
       if (c.recording !== null) return [m, []];
-      const parts = composerParts(c);
+      // Line breaks inside the message are kept; whitespace at its two ends is not (a text box leaves a trailing newline).
+      const raw = composerParts(c);
+      const parts = raw
+        .map((p, i) => ("text" in p ? { text: i === 0 ? p.text.trimStart() : i === raw.length - 1 ? p.text.trimEnd() : p.text } : p))
+        .map((p, i, all) => ("text" in p && all.length === 1 ? { text: p.text.trim() } : p))
+        .filter((p, i, all) => !("text" in p) || p.text !== "" || all.length === 1);
       if (parts.every((p) => "text" in p && p.text.trim() === "")) return [m, []];
       const [id, m2] = fresh(m, "req");
-      const body = { ...(c.thread === null ? {} : { thread: c.thread }), parts, marks: c.marks, ...(c.speech === null ? {} : { speech: c.speech }) };
+      // A drawing has one conversation: everything goes to it.
+      const body = { thread: CHAT_THREAD, parts, marks: c.marks, ...(c.speech === null ? {} : { speech: c.speech }) };
       return [
         { ...m2, composer: { ...EMPTY_COMPOSER, thread: c.thread, gen: c.gen + 1 }, undo: [], redo: [], typing: false, pending: { ...m2.pending, [id]: "message" }, unsent: { ...m2.unsent, [id]: c } },
         [{ type: "http", id, method: "POST", path: "/api/message", body }],

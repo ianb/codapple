@@ -74,7 +74,8 @@ test("paint, point and type; the mock agent answers; the drawing updates", async
     { clickOn: "button.send" },
   ];
   await drive(page, steps);
-  await page.waitForFunction(() => document.querySelector(".thread .badge.done") !== null, undefined, { timeout: 20000 });
+  // The agent answers in the one conversation and finishes: no "working" badge, an agent message.
+  await page.waitForFunction(() => document.querySelector(".chat .message.by-agent") !== null && document.querySelector(".chat .badge") === null, undefined, { timeout: 20000 });
   if (SHOTS !== undefined) await page.screenshot({ path: join(SHOTS, "loop-done.png") });
 
   const [t] = await threadStates(page);
@@ -100,15 +101,16 @@ test("paint, point and type; the mock agent answers; the drawing updates", async
   assert.match(readFileSync(join(work, "sketch-tea.ts"), "utf8"), /MOCK_CAPTION/);
 });
 
-test("accepting a done thread resolves it; a reply reopens it and the agent takes it again", async () => {
+test("a second message goes to the same conversation, and the agent takes it again", async () => {
   const page = opened.page;
-  await drive(page, [{ clickOn: ".thread button.accept" }]);
-  await page.waitForFunction(() => document.querySelector(".thread .badge.resolved") !== null);
-  await drive(page, [{ clickOn: ".thread" }, { clickOn: "[data-segment='0']" }, { type: "make it bigger" }, { key: "Enter" }]);
-  await page.waitForFunction(() => document.querySelector(".thread .badge.done") !== null, undefined, { timeout: 20000 });
-  const [t] = await threadStates(page);
-  // The agent's done notes are messages in the thread too.
+  await drive(page, [{ clickOn: "[data-segment='0']" }, { type: "make it **bigger**" }, { key: "Shift+Enter" }, { type: "please" }, { key: "Enter" }]);
+  await page.waitForFunction(() => document.querySelectorAll(".chat .message.by-agent").length >= 2 && document.querySelector(".chat .badge") === null, undefined, { timeout: 20000 });
+  const [t, ...rest] = await threadStates(page);
+  assert.equal(rest.length, 0);
   assert.deepEqual(t?.messages.map((m) => m.by), ["person", "agent", "person", "agent"]);
+  // The person's line break shows as typed (their text is not Markdown).
+  const typed = await page.evaluate(() => [...document.querySelectorAll(".chat .message .typed")].map((e) => (e as HTMLElement).innerText).at(-1));
+  assert.equal(typed, "make it **bigger**\nplease");
 });
 
 test("the page's state can be asked for, and survives a reload", async () => {

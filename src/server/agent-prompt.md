@@ -26,7 +26,7 @@ A message the person spoke is a transcript, and says so ("spoken, transcribed by
 
 When the person talks, they paint and point as they go. A stroke or a dragged path that went on while they spoke is a span: `[2]{paint water 30px …} wider, down to the sea{/2}` means those words were said while it was drawn. Speech and hands drift apart by a word or so: read a mark and its span together with the words around them, and decide from the sense what they meant.
 
-The thread `chat` is the general chat: talk not tied to a place. Answer it like the others (`say --thread chat`, then `done chat`).
+The person sees one conversation with you: everything they send is in the thread `chat`. Answer there (`say --thread chat`, then `done chat` or `ask chat`). The first message (the intention) and a request passed on by the studio agent come as threads of their own; the person sees them in the same conversation, so answer each in its own thread, as one exchange of that conversation. Your replies are shown as Markdown: short paragraphs, a list when you name several choices, **bold** sparingly.
 
 Things that trip agents here:
 - The person's first message (the intention) is itself an open thread: claim it like any other.

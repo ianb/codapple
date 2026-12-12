@@ -147,27 +147,26 @@ test("composeText then send posts parts and marks in order and resets the compos
   assert.equal(posts.length, 1);
   assert.equal(posts[0]!.path, "/api/message");
   assert.deepEqual(posts[0]!.body, {
+    thread: "chat",
     parts: [{ text: "castle " }, { mark: "k-s-0" }, { text: " and a road" }],
     marks: [{ id: "k-s-0", shape: { kind: "point", at: [7, 8] } }],
   });
   assert.deepEqual(a.m.composer.segments, [{ text: "" }]);
   assert.deepEqual(a.m.composer.marks, []);
   assert.equal(a.m.pending[posts[0]!.id], "message");
-  // The reply focuses the new thread and keeps replying in it.
-  const b = fold(a.m, [{ type: "reply", id: posts[0]!.id, ok: true, data: { thread: "t-1" } }]);
-  assert.equal(b.m.focus, "t-1");
-  // The composer stays on "new thread": the next message is not taken as a reply.
-  assert.equal(b.m.composer.thread, null);
+  // One conversation: the page stays on it.
+  const b = fold(a.m, [{ type: "reply", id: posts[0]!.id, ok: true, data: { thread: "chat" } }]);
+  assert.equal(b.m.focus, "chat");
+  assert.equal(b.m.composer.thread, "chat");
 });
 
-test("send in a thread carries the thread id; an empty composer sends nothing", () => {
+test("everything is sent to the one conversation; an empty composer sends nothing", () => {
   const a = fold(plain(), [{ type: "send" }]);
   assert.deepEqual(a.fx, []);
   const b = fold(plain(), [{ type: "composeText", index: 0, text: "  " }, { type: "send" }]);
   assert.deepEqual(b.fx, []);
   const c = fold(plain(), [{ type: "composeThread", thread: "t-9" }, { type: "composeText", index: 0, text: "hi" }, { type: "send" }]);
-  assert.deepEqual(http(c.fx)[0]!.body, { thread: "t-9", parts: [{ text: "hi" }], marks: [] });
-  assert.equal(c.m.composer.thread, "t-9");
+  assert.deepEqual(http(c.fx)[0]!.body, { thread: "chat", parts: [{ text: "hi" }], marks: [] });
 });
 
 test("a mark alone is enough to send; removing a mark drops it and merges text", () => {

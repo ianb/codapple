@@ -3,6 +3,7 @@
 // folding a Msg. So a page's state can be dumped, replayed from its message
 // log, and rendered exactly (`codapple dev state`, `dev replay`).
 import type { Entry, Mark, Part, Shape, Vec2 } from "../../shared/journal.js";
+import { CHAT_THREAD } from "../../shared/journal.js";
 import type { Kind } from "../../shared/kinds.js";
 import type { ServerEvent, SketchState, TranscribeResult, WorkSnapshot } from "../../shared/protocol.js";
 import type { Stroke } from "../../shared/work.js";
@@ -183,7 +184,7 @@ export type Effect =
 
 export type Flags = { session: string };
 
-export const EMPTY_COMPOSER: Composer = { thread: null, segments: [{ text: "" }], marks: [], recording: null, speech: null, caret: null, gen: 0 };
+export const EMPTY_COMPOSER: Composer = { thread: CHAT_THREAD, segments: [{ text: "" }], marks: [], recording: null, speech: null, caret: null, gen: 0 };
 
 export function initModel(flags: Flags): Model {
   return {
@@ -205,10 +206,10 @@ export function initModel(flags: Flags): Model {
     fitted: true,
     layersShown: { paint: 0.6, render: true },
     composer: EMPTY_COMPOSER,
-    panel: "threads",
+    panel: "chat",
     workId: null,
     sketchRun: null,
-    focus: null,
+    focus: CHAT_THREAD,
     past: null,
     hoverMark: null,
     hoverMessage: null,

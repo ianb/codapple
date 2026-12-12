@@ -2,9 +2,11 @@
 // events into Msgs (converting screen points to work units); nothing here
 // keeps state, except the sketch host, which mounts dapple's figure.
 import type { JSX } from "preact";
-import { useEffect, useRef } from "preact/hooks";
+import { Fragment } from "preact";
+import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import type { Entry, Mark, MessageEntry, Part, Shape, Thread, Vec2 } from "../../shared/journal.js";
-import { author, CHAT_THREAD, markNumbers, threads as foldThreads } from "../../shared/journal.js";
+import { markdown } from "./markdown.js";
+import { author, CHAT_THREAD, conversation, markNumbers, threads as foldThreads } from "../../shared/journal.js";
 import type { LayerDef } from "../../shared/kinds.js";
 import type { Stroke } from "../../shared/work.js";
 import type { Dispatch } from "../tea.js";
@@ -408,7 +410,8 @@ function MessageView({ msg, focus, d, numbers, hover, shown }: { msg: MessageEnt
       </div>
       <div class="body">
         {msg.parts.map((p, i) => {
-          if ("text" in p) return <span key={i}>{p.text}</span>;
+          // The agent writes Markdown; the person's text keeps its line breaks as typed.
+          if ("text" in p) return msg.by === "agent" ? <Fragment key={i}>{markdown(p.text, `p${i}`)}</Fragment> : <span key={i} class="typed">{p.text}</span>;
           if ("mark" in p) {
             const mark = msg.marks.find((k) => k.id === p.mark);
             return (
@@ -430,55 +433,10 @@ function MessageView({ msg, focus, d, numbers, hover, shown }: { msg: MessageEnt
   );
 }
 
-function ThreadView({ t, focused, d, m }: { t: Thread; focused: boolean; d: D; m: Model }): JSX.Element {
-  const numbers = markNumbers(t.messages);
-  const hover = m.hoverMark;
-  const latest = latestExchange(t.messages);
-  const items = [...t.messages.map((msg) => ({ at: msg.at, el: <MessageView key={msg.id} msg={msg} focus={focused} d={d} numbers={numbers} hover={hover} shown={marksShown(m, msg, latest)} /> }))];
-  for (const s of t.states) {
-    if (s.note !== undefined) items.push({ at: s.at, el: <div key={`${s.at}-${s.action}`} class="state-note">{s.by === "agent" ? "agent" : "you"} · {s.action}: {s.note}</div> });
-  }
-  items.sort((a, b) => a.at.localeCompare(b.at));
-  return (
-    <section class={`thread state-${t.state} ${focused ? "focused" : ""}`} data-thread={t.id} onClick={() => (!focused || m.composer.thread !== t.id) && d({ type: "focus", thread: t.id })}>
-      <header>
-        <span class={`badge ${t.state}`}>{STATE_LABEL[t.state]}</span>
-        {t.messages[0]?.via === "studio" && <span class="via-tag" title="The studio agent started this thread for you">studio agent</span>}
-        <span class="title">{t.title}</span>
-        {t.state === "done" && (
-          <button
-            class="accept"
-            onClick={(e) => {
-              e.stopPropagation();
-              d({ type: "accept", thread: t.id });
-            }}
-          >
-            accept
-          </button>
-        )}
-        {focused && t.state !== "resolved" && (
-          <button
-            class="link close"
-            title="close this thread: you no longer want it"
-            onClick={(e) => {
-              e.stopPropagation();
-              d({ type: "accept", thread: t.id, action: "close" });
-            }}
-          >
-            close
-          </button>
-        )}
-      </header>
-      {focused ? items.map((i) => i.el) : <div class="preview">{t.messages.length} message{t.messages.length === 1 ? "" : "s"}</div>}
-    </section>
-  );
-}
-
 function Composer({ m, d }: { m: Model; d: D }): JSX.Element {
   const c = m.composer;
   const rec = c.recording;
-  const t = c.thread === null || m.work === null ? undefined : foldThreads(m.work.entries).get(c.thread);
-  const numbers = composerMarkNumbers(m, t === undefined ? 0 : markNumbers(t.messages).size);
+  const numbers = composerMarkNumbers(m, m.work === null ? 0 : markNumbers(conversation(m.work.entries).messages).size);
   const lastText = c.segments.length - 1;
   // The caret's place goes in the model, so a mark made next lands there (and a replay knows where it went).
   const caretAt = (index: number): void => {
@@ -489,14 +447,6 @@ function Composer({ m, d }: { m: Model; d: D }): JSX.Element {
   };
   return (
     <div class="composer">
-      <div class="to">
-        {c.thread === null ? "new thread" : c.thread === CHAT_THREAD ? "chat" : <>reply in {m.work !== null ? (foldThreads(m.work.entries).get(c.thread)?.title.slice(0, 40) ?? c.thread) : c.thread}</>}
-        {c.thread !== null && c.thread !== CHAT_THREAD && (
-          <button class="link" onClick={() => d({ type: "composeThread", thread: null })}>
-            start new instead
-          </button>
-        )}
-      </div>
       <div class="segments" onClick={(e) => e.target === e.currentTarget && document.querySelector<HTMLElement>(`[data-segment="${lastText}"]`)?.focus()}>
         {c.segments.map((s: Segment, i) =>
           "text" in s ? (
@@ -581,7 +531,7 @@ function Composer({ m, d }: { m: Model; d: D }): JSX.Element {
 
 function ChatView({ t, d, m }: { t: Thread | undefined; d: D; m: Model }): JSX.Element {
   const hover = m.hoverMark;
-  if (t === undefined) return <div class="empty">Talk with the agent about anything: the whole picture, the style, what to try next. Marks work here too.</div>;
+  if (t === undefined) return <div class="empty">Say what you want to make, or paint and point as you talk. The agent draws only what you describe.</div>;
   const chatNumbers = markNumbers(t.messages);
   const latest = latestExchange(t.messages);
   const items = [
@@ -591,21 +541,28 @@ function ChatView({ t, d, m }: { t: Thread | undefined; d: D; m: Model }): JSX.E
   return (
     <section class={`chat state-${t.state}`} data-thread={t.id}>
       {items.map((i) => i.el)}
-      {t.state !== "resolved" && <div class="chat-state"><span class={`badge ${t.state}`}>{STATE_LABEL[t.state]}</span></div>}
+      {/* Where the agent stands, while it has something to do or a question for you. */}
+      {(t.state === "open" || t.state === "working" || t.state === "question") && <div class="chat-state"><span class={`badge ${t.state}`}>{STATE_LABEL[t.state]}</span></div>}
     </section>
   );
 }
 
 function Conversation({ m, d, entries }: { m: Model; d: D; entries: readonly Entry[] }): JSX.Element {
-  const folded = foldThreads(entries);
-  const all = [...folded.values()].filter((t) => t.id !== CHAT_THREAD).sort((a, b) => b.updated.localeCompare(a.updated));
-  const chat = folded.get(CHAT_THREAD);
+  // One conversation per drawing: the chat, with any older threads' messages in time order.
+  const talk = conversation(entries);
   // The agent's latest progress line, while it is newer than any state change (a done clears it).
   const lastProgress = [...entries].reverse().find((e) => e.type === "progress");
   const lastState = [...entries].reverse().find((e) => e.type === "state");
   const progress = lastProgress !== undefined && (lastState === undefined || lastProgress.at > lastState.at) ? lastProgress : undefined;
   const agent = m.work!.agent;
-  const waiting = (ts: Thread[]): number => ts.filter((t) => t.state === "question" || t.state === "done").length;
+  // The conversation reads from the bottom: it opens on the latest, and follows new messages while you are at the bottom.
+  const scroller = useRef<HTMLDivElement>(null);
+  const atBottom = useRef(true);
+  const count = talk.messages.length + talk.states.length + (progress === undefined ? 0 : 1);
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (el !== null && atBottom.current) el.scrollTop = el.scrollHeight;
+  }, [count]);
   return (
     <div class="conversation">
       <div class="agent-line">
@@ -613,25 +570,15 @@ function Conversation({ m, d, entries }: { m: Model; d: D; entries: readonly Ent
         {agent.detail !== undefined && <span class="detail"> · {agent.detail}</span>}
         {progress !== undefined && progress.type === "progress" && <div class="progress">{progress.text}</div>}
       </div>
-      <div class="tabs">
-        <button class={m.panel === "threads" ? "on" : ""} onClick={() => d({ type: "panel", panel: "threads" })}>
-          Threads {waiting(all) > 0 && <span class="count">{waiting(all)}</span>}
-        </button>
-        <button class={m.panel === "chat" ? "on" : ""} onClick={() => d({ type: "panel", panel: "chat" })}>
-          Chat {chat !== undefined && waiting([chat]) > 0 && <span class="count">{waiting([chat])}</span>}
-        </button>
-      </div>
-      <div class="threads">
-        {m.panel === "chat" ? (
-          <ChatView t={chat} d={d} m={m} />
-        ) : (
-          <>
-            {all.length === 0 && <div class="empty">Say what you want to make. Paint rough shapes, then talk or type, pointing as you go.</div>}
-            {all.map((t) => (
-              <ThreadView key={t.id} t={t} focused={m.focus === t.id} d={d} m={m} />
-            ))}
-          </>
-        )}
+      <div
+        class="threads"
+        ref={scroller}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+        }}
+      >
+        <ChatView t={talk.messages.length === 0 ? undefined : talk} d={d} m={m} />
       </div>
       {m.past === null && <Composer m={m} d={d} />}
     </div>
@@ -722,9 +669,9 @@ export function view(m: Model, d: D): JSX.Element {
   // Marks on the canvas: the composer's, and the focused thread's.
   const shown: Shown[] = [];
   // Numbers run across a thread, and a reply's marks go on from its thread's.
-  const focused = m.focus === null ? undefined : foldThreads(entries).get(m.focus);
+  const focused = conversation(entries);
   const threadNumbers = markNumbers(focused?.messages ?? []);
-  const replying = m.composer.thread !== null && m.composer.thread === m.focus;
+  const replying = true;
   const composerNumbers = composerMarkNumbers(m, replying ? threadNumbers.size : 0);
   for (const k of m.composer.marks) shown.push({ mark: k, n: composerNumbers.get(k.id) ?? 0, color: MARK_COLOR, sent: false, message: null });
   // Sent messages' marks: the latest exchange, those the person chose to show, and the hovered message's.

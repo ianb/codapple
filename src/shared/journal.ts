@@ -225,6 +225,22 @@ export function parseJournal(text: string): Entry[] {
   return entries;
 }
 
+/**
+ * A drawing's one conversation, as the page shows it: every message, in time
+ * order. New talk is all in the chat thread; a drawing from before that may
+ * have other threads, and their messages are part of it too. Its state is
+ * where the agent stands: working on something, waiting to start, asking, or
+ * finished.
+ */
+export function conversation(entries: readonly Entry[]): Thread {
+  const all = [...threads(entries).values()];
+  const messages = all.flatMap((t) => t.messages).sort((a, b) => a.at.localeCompare(b.at));
+  const states = all.flatMap((t) => t.states).sort((a, b) => a.at.localeCompare(b.at));
+  const has = (s: State): boolean => all.some((t) => t.state === s);
+  const state: State = has("working") ? "working" : has("open") ? "open" : has("question") ? "question" : all.length === 0 ? "resolved" : "done";
+  return { id: CHAT_THREAD, title: "", state, messages, states, doneCommit: null, updated: messages.at(-1)?.at ?? "" };
+}
+
 /** Threads waiting on the agent. */
 export function openThreads(entries: readonly Entry[]): Thread[] {
   return [...threads(entries).values()].filter((t) => t.state === "open");

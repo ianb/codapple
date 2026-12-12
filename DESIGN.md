@@ -70,6 +70,15 @@ A reply to a question answers it; a reply after done, declined or resolved
 reopens the thread. The agent's own remarks are messages too, with marks of
 their own (shown in blue), and the agent can start a thread.
 
+The page shows none of this as threads: a drawing has one conversation. All
+the person sends goes to the thread `chat`; the intention and a studio
+agent's requests are threads of their own, and every thread's messages are
+shown together in time order (`conversation()` in `src/shared/journal.ts`).
+The page shows where the agent stands (waiting, working, asking) and nothing
+for done; there is no accept. The states remain how the agent knows what is
+still owed. The person's text keeps its line breaks; the agent's is Markdown,
+rendered as elements (`src/client/app/markdown.tsx`), never as HTML.
+
 ### Voice
 
 The browser's speech recognizer gives live text while the person talks; the

@@ -22,7 +22,8 @@
   "devDependencies": {
     "@types/node": "^24.0.0",
     "@typescript/native": "npm:typescript@7.0.2",
-    "playwright-core": "^1.66.0"
+    "playwright-core": "^1.66.0",
+    "preact-render-to-string": "^6.8.4"
   },
   "bin": {
     "codapple": "./bin/codapple.js"
