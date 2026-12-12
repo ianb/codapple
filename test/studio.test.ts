@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { codeAt, commitPaths, headCommit, history, initStudio, initWork, readInfo } from "../src/node/work.js";
 import { listWorks, runStudio } from "../src/node/studio.js";
+import { author } from "../src/shared/journal.js";
 import { serveStudio } from "../src/server/main.js";
 
 const studio = (): string => initStudio(mkdtempSync(join(tmpdir(), "studio-")), "Mine");
@@ -53,6 +54,11 @@ test("studio commands: new, a move into a group keeps history and old code, copy
   assert.deepEqual(listWorks(s).map((w) => w.path), ["maps/harbor"]);
   assert.match(runStudio(s, ["tell", "maps/harbor", "add", "a", "lighthouse"]), /^told maps\/harbor/);
   assert.equal(listWorks(s)[0]!.open, 2); // the intention and the request
+  // The drawing's agent is told who wrote it: never shown as the person's own words.
+  const shown = execFileSync(process.execPath, [join(import.meta.dirname, "..", "bin", "codapple.js"), "log"], { cwd: moved, encoding: "utf8" });
+  assert.match(shown, /studio agent, for the person: add a lighthouse/);
+  assert.doesNotMatch(shown, /  person: add a lighthouse/);
+  assert.match(shown, /studio agent, for the person: a harbor/); // the intention, too
 });
 
 test("the studio's server: state, the person's message, commands, and a drawing's own routes", async () => {
@@ -78,4 +84,10 @@ test("the studio's server: state, the person's message, commands, and a drawing'
   } finally {
     await served.close();
   }
+});
+
+test("who a message is from: the studio agent's words for the person are labelled as its", () => {
+  assert.equal(author({ by: "person" }), "person");
+  assert.equal(author({ by: "agent" }), "agent");
+  assert.equal(author({ by: "person", via: "studio" }), "studio agent, for the person");
 });

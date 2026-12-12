@@ -115,7 +115,8 @@ export function newWork(studio: string, path: string, w: NewWork): string {
   const dir = needFree(studio, path);
   const kind = kindOf(w.kind ?? "map");
   const [width, height] = w.size ?? kind.size;
-  initWork(dir, { kind: kind.id, title: w.title, intention: (w.intention ?? "").trim(), width, height });
+  // The studio agent wrote the intention, from what the person told it: it is labelled as its words.
+  initWork(dir, { kind: kind.id, title: w.title, intention: (w.intention ?? "").trim(), width, height }, { via: "studio" });
   return path;
 }
 

@@ -219,7 +219,7 @@ export function appendEntry(dir: string, entry: NewEntry, opts: { commit?: strin
  * an empty journal whose first message is the person's intention, and a first
  * commit.
  */
-export function initWork(dir: string, info: WorkInfo): string {
+export function initWork(dir: string, info: WorkInfo, opts: { via?: "studio" } = {}): string {
   const root = resolve(dir);
   if (existsSync(join(root, WORK_FILE))) throw new WorkError(`${root} already holds a work`);
   const kind = kindOf(info.kind);
@@ -234,7 +234,8 @@ export function initWork(dir: string, info: WorkInfo): string {
   if (studioOf(root) === null && !existsSync(join(root, ".git"))) git(root, ["init", "-q", "-b", "main"]);
   const commit = commitPaths(root, `init: ${kind.title.toLowerCase()}, "${info.title}"`);
   if (info.intention.trim() !== "") {
-    appendEntry(root, { type: "message", id: newId("m"), thread: newId("t"), by: "person", parts: [{ text: info.intention }], marks: [] }, { commit });
+    // Typed by the person (codapple init), or written for them by the studio agent: said which.
+    appendEntry(root, { type: "message", id: newId("m"), thread: newId("t"), by: "person", parts: [{ text: info.intention }], marks: [], ...(opts.via === undefined ? {} : { via: opts.via }) }, { commit });
   }
   return root;
 }

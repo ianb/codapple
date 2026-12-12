@@ -8,6 +8,16 @@
 
 export type Who = "person" | "agent";
 
+/**
+ * Who a message is from, as every reader is told it: the person, an agent, or
+ * the studio agent writing on the person's behalf. A message an agent wrote
+ * is never shown as the person's own.
+ */
+export function author(m: Pick<MessageEntry, "by" | "via">): "person" | "agent" | "studio agent, for the person" {
+  if (m.by === "agent") return "agent";
+  return m.via === "studio" ? "studio agent, for the person" : "person";
+}
+
 /** The general chat: one long-lived thread for talk that is not about a place. */
 export const CHAT_THREAD = "chat";
 export type Vec2 = [number, number];

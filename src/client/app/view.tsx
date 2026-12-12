@@ -4,7 +4,7 @@
 import type { JSX } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import type { Entry, Mark, MessageEntry, Part, Shape, Thread, Vec2 } from "../../shared/journal.js";
-import { CHAT_THREAD, markNumbers, threads as foldThreads } from "../../shared/journal.js";
+import { author, CHAT_THREAD, markNumbers, threads as foldThreads } from "../../shared/journal.js";
 import type { LayerDef } from "../../shared/kinds.js";
 import type { Stroke } from "../../shared/work.js";
 import type { Dispatch } from "../tea.js";
@@ -389,7 +389,8 @@ function MessageView({ msg, focus, d, numbers, hover, shown }: { msg: MessageEnt
   return (
     <div class={`message by-${msg.by}`} data-message={msg.id} onMouseEnter={marked && focus ? () => d({ type: "hoverMessage", message: msg.id }) : undefined} onMouseLeave={marked && focus ? () => d({ type: "hoverMessage", message: null }) : undefined}>
       <div class="who">
-        {msg.by === "agent" ? "agent" : msg.via === "studio" ? "studio agent, for you" : "you"}
+        {/* A message an agent wrote for the person is never shown as the person's own. */}
+        {author(msg) === "agent" ? "agent" : author(msg) === "person" ? "you" : <span class="via-tag">studio agent, for you</span>}
         {marked && focus && (
           <button class={`marks-toggle ${shown ? "on" : ""}`} title={shown ? "Hide this message's marks on the picture" : "Keep this message's marks on the picture"} onClick={(e) => {
             e.stopPropagation();
@@ -437,6 +438,7 @@ function ThreadView({ t, focused, d, m }: { t: Thread; focused: boolean; d: D; m
     <section class={`thread state-${t.state} ${focused ? "focused" : ""}`} data-thread={t.id} onClick={() => (!focused || m.composer.thread !== t.id) && d({ type: "focus", thread: t.id })}>
       <header>
         <span class={`badge ${t.state}`}>{STATE_LABEL[t.state]}</span>
+        {t.messages[0]?.via === "studio" && <span class="via-tag" title="The studio agent started this thread for you">studio agent</span>}
         <span class="title">{t.title}</span>
         {t.state === "done" && (
           <button

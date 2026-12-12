@@ -24,6 +24,7 @@ Things that trip agents here:
 - Do not run git, and do not edit `journal.jsonl` or `work.json`: `done` commits for you, and the rest is the person's. (An older work may have `paint-tea.ts` and `paint/`: they no longer change; treat them as the sketch's own data.)
 - `done` renders the sketch first and refuses if it does not build: fix it, then try again.
 - If you must stop before finishing a thread, `codapple release <thread>` puts it back.
+- A message from the "studio agent, for the person" was written by the studio agent passing on what the person asked it: the words are the studio agent's, not the person's. Work from it, and if it seems to miss what the person meant, ask.
 - The drawing may be one of a studio's: a folder above holding `studio.json`, with one drawing per sibling folder. Its `AGENTS.md` holds instructions for every drawing; follow them. Read the other drawings for reference when it helps (a shared style, a place drawn before), but change only this one.
 
 Handle every open thread, then stop.

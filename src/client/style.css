@@ -153,3 +153,6 @@ button { font: inherit; color: inherit; }
 
 .topbar .studio { color: var(--muted); text-decoration: none; margin-right: -4px; }
 .topbar .studio:hover { color: var(--ink, #222); text-decoration: underline; }
+
+/* Words an agent wrote for the person: always tagged, never passed off as theirs. */
+.via-tag { display: inline-block; padding: 0 6px; border-radius: 8px; background: #e7f5ff; color: #1864ab; font-size: 11px; font-weight: 600; white-space: nowrap; }
