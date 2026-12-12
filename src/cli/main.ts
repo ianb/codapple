@@ -54,6 +54,8 @@ the agent's:
   release <thread>              working -> open: you are stopping without finishing it
   decline <thread> <text>       say why, then -> declined
   progress <text> [--thread t]  what you are doing now (shown live)
+  resize <W>x<H>                 change the drawing's size: work.json and the sketch's WORK line, checked and
+                                committed together
   render [--thread t] [--out dir]
                                 render the sketch with dapple; prints the frame's path. --thread draws that
                                 thread's marks (strokes too) over it, numbered as the person sees them
@@ -276,7 +278,7 @@ export async function main(argv: string[]): Promise<void> {
   // In a sandbox that hides the GPU and keeps .git read-only (Codex's), the commands that
   // render or commit are run by the codapple server, outside it, with the same arguments.
   const server = process.env["CODAPPLE_SERVER"];
-  if (server !== undefined && server !== "" && (command === "render" || command === "done")) {
+  if (server !== undefined && server !== "" && (command === "render" || command === "done" || command === "resize")) {
     const res = await fetch(`${server}/api/cli`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ args: argv, cwd: process.cwd() }) });
     const r = (await res.json()) as { code?: number; out?: string; error?: string };
     if (r.out !== undefined && r.out !== "") (r.code === 0 ? console.log : console.error)(r.out);
@@ -358,6 +360,30 @@ export async function main(argv: string[]): Promise<void> {
       const commit = commitPaths(dir, `${subject}\n\n${subject === said.trim() ? "" : `${said}\n\n`}Thread ${t.id}: ${t.title}`, AGENT_PATHS);
       appendEntry(dir, { type: "message", id: newId("m"), thread: t.id, by: "agent", ...parseMarkup(said, () => newId("k")) }, { commit });
       return act(dir, thread!, "done", "agent", "", commit);
+    }
+    case "resize": {
+      // The drawing's size is the person's file (work.json) and the sketch's WORK line: both change together, in one commit.
+      const [size] = need(args, 1, "a size, WxH");
+      const m = /^(\d+)x(\d+)$/.exec(size!);
+      const w = Number(m?.[1]);
+      const h = Number(m?.[2]);
+      if (m === null || w < 100 || h < 100 || w > 8000 || h > 8000) throw new UsageError(`resize takes WxH, each 100 to 8000, got "${size}"`);
+      const info = readInfo(dir);
+      const sketchFile = join(dir, SKETCH_FILE);
+      const sketchBefore = readFileSync(sketchFile, "utf8");
+      const workRe = /^const WORK = \{[^}\n]*\};$/m;
+      const infoBefore = readFileSync(join(dir, "work.json"), "utf8");
+      writeFileSync(join(dir, "work.json"), `${JSON.stringify({ ...info, width: w, height: h }, null, 2)}\n`);
+      if (workRe.test(sketchBefore)) writeFileSync(sketchFile, sketchBefore.replace(workRe, `const WORK = { width: ${w}, height: ${h} };`));
+      const check = render(dir);
+      if (!check.ok) {
+        writeFileSync(join(dir, "work.json"), infoBefore);
+        writeFileSync(sketchFile, sketchBefore);
+        throw new UsageError(`the sketch does not render at ${w}x${h}, so nothing changed:\n${check.output.split("\n").slice(-15).join("\n")}`);
+      }
+      const commit = commitPaths(dir, `resize to ${w}×${h} (was ${info.width}×${info.height})`, [".", "work.json"]);
+      console.log(`${w}x${h}${workRe.test(sketchBefore) ? "" : " (the sketch has no `const WORK = {…};` line: make it draw at the new size)"}; commit ${commit?.slice(0, 7)}`);
+      return;
     }
     case "say": {
       const text = need(args, 1, "text").join(" ");

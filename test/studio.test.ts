@@ -100,3 +100,15 @@ test("a spoken message reaches the agent as a transcript, with the live transcri
   assert.match(shown, /live transcript heard: "put a peer by varrow"/);
   assert.equal(authorLine({ by: "person" }), "person");
 });
+
+test("resize: the size and the sketch's WORK line change together, in one commit", () => {
+  const dir = initWork(mkdtempSync(join(tmpdir(), "resize-")), { kind: "map", title: "R", intention: "", width: 1200, height: 860 });
+  const cli = (args: string[]): string => execFileSync(process.execPath, [join(import.meta.dirname, "..", "bin", "codapple.js"), ...args], { cwd: dir, encoding: "utf8" });
+  assert.throws(() => cli(["resize", "12x9000"]), /100 to 8000/);
+  assert.match(cli(["resize", "1600x900"]), /^1600x900; commit/);
+  assert.equal(readInfo(dir).width, 1600);
+  assert.equal(readInfo(dir).height, 900);
+  assert.match(readFileSync(join(dir, "sketch-tea.ts"), "utf8"), /^const WORK = \{ width: 1600, height: 900 \};$/m);
+  assert.equal(history(dir)[0]!.subject, "resize to 1600×900 (was 1200×860)");
+  assert.equal(execFileSync("git", ["status", "--porcelain"], { cwd: dir, encoding: "utf8" }), "");
+});

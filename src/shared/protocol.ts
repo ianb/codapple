@@ -35,6 +35,8 @@ export type ServerEvent =
   | { type: "entries"; from: number; entries: Entry[] }
   | { type: "history"; history: Commit[] }
   | { type: "sketch"; sketch: SketchState }
+  /** The work's info changed (a resize, a new title). */
+  | { type: "info"; info: WorkInfo }
   | { type: "agent"; agent: AgentStatus }
   /** The page's code changed: reload (the page keeps its state across the reload). */
   | { type: "reload"; build: string }

@@ -28,6 +28,7 @@ Things that trip agents here:
 - The person's first message (the intention) is itself an open thread: claim it like any other.
 - A reply to a thread arrives as that thread open again, with new messages: `codapple thread <id>` shows them. Re-read the thread before `done`, since the person may have written while you worked.
 - `say` without `--thread` starts a new thread; give `--thread` when you answer.
+- To change the drawing's size, `codapple resize 1600x900` (never edit `work.json` for it): it sets the size and the sketch's `const WORK = …` line together, checks the sketch renders, and commits. Coordinates start at the top left, and marks in earlier messages keep theirs: grow right and down, or move your own data along if the picture should grow up or left. Say in your reply that you resized it.
 - Do not run git, and do not edit `journal.jsonl` or `work.json`: `done` commits for you, and the rest is the person's. (An older work may have `paint-tea.ts` and `paint/`: they no longer change; treat them as the sketch's own data.)
 - `done` renders the sketch first and refuses if it does not build: fix it, then try again.
 - If you must stop before finishing a thread, `codapple release <thread>` puts it back.

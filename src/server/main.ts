@@ -506,10 +506,19 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
       broadcast({ type: "history", history: history(dir) });
     }
   };
+  // The work's info (its size, after a resize; its title): the page's sheet follows it.
+  let lastInfo = JSON.stringify(readInfo(dir));
+  const pushInfo = (): void => {
+    const info = readInfo(dir);
+    if (JSON.stringify(info) === lastInfo) return;
+    lastInfo = JSON.stringify(info);
+    broadcast({ type: "info", info });
+  };
   let sketchTimer: ReturnType<typeof setTimeout> | undefined;
   const watchers: FSWatcher[] = [
     watch(dir, (_event, name) => {
       if (name === JOURNAL_FILE) safely("watch", readNewEntries);
+      else if (name === "work.json") safely("watch", pushInfo);
       else if (name !== null && name.endsWith("-tea.ts") && !name.startsWith("codapple-")) {
         clearTimeout(sketchTimer);
         sketchTimer = setTimeout(() => void rebuildSketch(), 60);
@@ -621,7 +630,7 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
       // For a sandboxed agent: the commands that need the GPU or git, run here. Only those two, as argv (no shell).
       const req2 = JSON.parse((await body(req)).toString()) as { args?: unknown; cwd?: unknown };
       const args = Array.isArray(req2.args) && req2.args.every((a) => typeof a === "string") ? (req2.args as string[]) : [];
-      if (args[0] !== "render" && args[0] !== "done") throw new HttpError(400, "only render and done run here");
+      if (args[0] !== "render" && args[0] !== "done" && args[0] !== "resize") throw new HttpError(400, "only render, done and resize run here");
       const cwd = typeof req2.cwd === "string" && (req2.cwd === dir || req2.cwd.startsWith(`${dir}/`)) ? req2.cwd : dir;
       log.info("agent.cli", { args: args.slice(0, 2) });
       return send(res, 200, await codapple(cwd, args));

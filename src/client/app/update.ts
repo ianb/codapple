@@ -130,6 +130,9 @@ export function update(m: Model, msg: Msg): Result {
           return [withWork(m, (w) => ({ ...w, history: e.history })), []];
         case "sketch":
           return [withWork(m, (w) => ({ ...w, sketch: e.sketch })), []];
+        case "info":
+          // A new size: the view fits (or stays within) the new sheet.
+          return [refit(withWork(m, (w) => ({ ...w, info: e.info }))), []];
         case "agent":
           return [withWork(m, (w) => ({ ...w, agent: e.agent })), []];
         case "reload":
