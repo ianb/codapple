@@ -39,7 +39,7 @@ export const KINDS: Readonly<Record<string, Kind>> = {
     ],
     size: [1200, 860],
     guidance: [
-      "The paint is rough intent, not exact edges: the person brushed land on an ocean base, then mountains, inland water and rivers.",
+      "A request in words alone is enough: draw the map it describes. When the person paints, the paint is rough intent, not exact edges: land on the ocean base, then mountains, inland water and rivers.",
       "Interpret it like a mapmaker: coastlines can be roughened, rivers should run downhill to water, ranges can follow the painted mass.",
       "Labels are names to letter on the map; a label with an area names that region.",
     ].join(" "),
@@ -53,7 +53,7 @@ export const KINDS: Readonly<Record<string, Kind>> = {
       { id: "lines", label: "Lines", color: "#3a3631", mode: "line", size: 4 },
     ],
     size: [1000, 750],
-    guidance: "The paint is rough blocking-in: shapes for masses, lines for edges or motion. The messages say what they are.",
+    guidance: "A request in words alone is enough: draw what it describes. When the person paints, the paint is rough blocking-in: shapes for masses, lines for edges or motion; the messages say what they are.",
   },
 };
 

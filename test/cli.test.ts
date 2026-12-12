@@ -52,7 +52,7 @@ test("wait prints the open thread as a JSON line", () => {
 
 test("read mentions the guidance and the threads", () => {
   const out = run(["read"]);
-  assert.match(out, /guidance: The paint is rough intent/);
+  assert.match(out, /guidance: A request in words alone is enough: draw the map it describes/);
   assert.match(out, /intention: a map of islands/);
   assert.match(out, /threads not resolved: 1/);
   assert.ok(out.includes(`${thread} [open] a map of islands`));
