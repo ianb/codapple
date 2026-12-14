@@ -23,10 +23,14 @@ import { viewParam } from "../../shared/journal.js";
 import type { SeenView } from "../../shared/journal.js";
 import { at } from "../base.js";
 import type { Medium } from "../../shared/work.js";
+import { still, stillDensity } from "./figure-still.js";
 
 /** `aware`: it draws the view, mounted at `size` (the stage's "WxH"); `wants`: its module declares `view`, so it should, once the stage has a size. */
-/** One dapple figure, in an element of its own. */
-type Fig = { el: HTMLDivElement; mounted: MountHandle | null };
+/**
+ * One dapple figure, in an element of its own. `still`: its drawing as pixels (figure-still.ts), made
+ * when its surface had presented `presents` frames, of `view` for a figure that draws the view.
+ */
+type Fig = { el: HTMLDivElement; mounted: MountHandle | null; scene?: SceneFigure; still: { canvas: HTMLCanvasElement; presents: number; view: SeenView | null } | null };
 
 /**
  * One build of the drawing. A picture is one figure at the work's size. A
@@ -35,6 +39,8 @@ type Fig = { el: HTMLDivElement; mounted: MountHandle | null };
  * draws the view, last drawn at `drawn`. While the view moves, `over` is slid
  * and scaled from `drawn` (cheap, briefly soft) with `under` filling what it
  * uncovers; once the view holds still, `over` is told it and draws it sharp.
+ * Drawn as SVG, what moves is a still of each: `under` shows its still always,
+ * `over` while it slides (a large live SVG costs Chrome tens of ms a moved frame).
  * `wants`: the module declares `view`; `size`: the stage's "WxH" `over` was made at.
  */
 type Layer = {
@@ -47,20 +53,25 @@ type Layer = {
   size: string;
   drawn: SeenView | null;
   timer: ReturnType<typeof setTimeout> | undefined;
-  /** Counts requests to draw a view; a later one supersedes an earlier one still landing. */
-  asked: number;
+  /** The view `over` was last asked to draw. */
+  asked: SeenView | null;
+  /** Counts views `over` has been given; a later one supersedes an earlier one still landing. */
+  landing: number;
+  stillTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Stills that came to nothing since something last changed: a few are tried again, not forever. */
+  stillTries: number;
 };
 
 const figures = (l: Layer): Fig[] => [l.under, l.over].filter((f): f is Fig => f !== null);
 const disposeLayer = (l: Layer): void => {
   clearTimeout(l.timer);
+  clearTimeout(l.stillTimer);
   for (const f of figures(l)) f.mounted?.dispose();
   l.el.remove();
 };
 
 /** Two animation frames: time for a figure that has started to put its first frame on screen. */
 const painted = (): Promise<void> => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
-const frame = (): Promise<void> => new Promise((done) => requestAnimationFrame(() => done()));
 
 /** Whether a figure module draws the view itself: it declares a text param `view`. */
 export function drawsView(module: unknown): boolean {
@@ -72,6 +83,8 @@ export function drawsView(module: unknown): boolean {
 const RESIZE_SETTLE_MS = 250;
 /** How long the view must hold still before a view-drawing figure is asked to draw it. */
 const VIEW_SETTLE_MS = 180;
+/** How long a view-drawing figure must be quiet (no new view, no input) before stills are made of it: its new drawing is on screen first. */
+const STILL_QUIET_MS = 60;
 
 export function FigureHost({ figure, moment, history, medium, width, height, view, stage, d }: { figure: FigureState; moment: string | null; history: boolean; medium: Medium; width: number; height: number; view: View; stage: { width: number; height: number } | null; d: (msg: Msg) => void }): JSX.Element {
   const { version, manifest } = figure;
@@ -127,22 +140,91 @@ export function FigureHost({ figure, moment, history, medium, width, height, vie
     // which belongs at (c / ds + dx - x) * scale on screen.
     const dr = layer.drawn ?? s;
     const k = s.scale / dr.scale;
-    over.el.style.transform = k === 1 && dr.x === s.x && dr.y === s.y ? "" : `translate(${(dr.x - s.x) * s.scale}px, ${(dr.y - s.y) * s.scale}px) scale(${k})`;
+    const tx = (dr.x - s.x) * s.scale;
+    const ty = (dr.y - s.y) * s.scale;
+    // Slid right off the stage it would show nothing, and dapple puts a figure that is off screen to
+    // sleep, so it would never draw the view it is asked for: it waits in place instead, unseen.
+    const off = tx >= s.width || ty >= s.height || tx + s.width * k <= 0 || ty + s.height * k <= 0;
+    over.el.style.visibility = off ? "hidden" : "";
+    // Sliding, it shows its still when that is of this drawing; at rest, and for anything newer, the live figure.
+    const st = over.still;
+    over.el.classList.toggle("still", !off && viewParam(dr) !== viewParam(s) && st !== null && st.view === layer.drawn && st.presents === over.scene?.surface.presents);
+    over.el.style.transform = off || (k === 1 && tx === 0 && ty === 0) ? "" : `translate(${tx}px, ${ty}px) scale(${k})`;
     if (!ask) return;
     clearTimeout(layer.timer);
     if (layer.drawn !== null && viewParam(layer.drawn) === viewParam(s)) return;
     layer.timer = setTimeout(() => {
       const now = latest.current.seen;
       if (now === null || over.mounted === null) return;
-      const asked = ++layer.asked;
+      // The figure reports the view once it has it (`viewDrawn`): only then does the slide let go.
+      layer.asked = now;
       over.mounted.setParam("view", viewParam(now));
-      // The figure applies it on its next frame; from then on its canvas shows `now`.
-      void frame().then(() => {
-        if (layer.asked !== asked) return;
-        layer.drawn = now;
-        place(layer, false);
-      });
     }, VIEW_SETTLE_MS);
+  };
+
+  /** One figure's still, made again if its drawing changed since the last. */
+  const makeStill = async (layer: Layer, f: Fig, size: { width: number; height: number }, view: SeenView | null): Promise<void> => {
+    const surface = f.scene?.surface;
+    if (surface === undefined) return;
+    const presents = surface.presents;
+    if (f.still !== null && f.still.presents === presents && f.still.view === view) return;
+    const made = await still(f.el, size, stillDensity(size, f === layer.under));
+    if ((shown.current !== layer && incoming.current !== layer) || made === null) return;
+    // Drawn again meanwhile: this one is of the past.
+    if (surface.presents !== presents || (f === layer.over && layer.drawn !== view)) {
+      if (layer.stillTries++ < 4) restill(layer, true);
+      return;
+    }
+    f.still?.canvas.remove();
+    f.el.append(made);
+    f.still = { canvas: made, presents, view };
+    if (f === layer.under) f.el.classList.add("still");
+    place(layer, false);
+  };
+
+  /** Stills of a view-drawing layer's figures, once it has been quiet for a moment: after it draws a view, and after input. */
+  const restill = (layer: Layer, again = false): void => {
+    if (!layer.aware) return;
+    if (!again) layer.stillTries = 0;
+    clearTimeout(layer.stillTimer);
+    layer.stillTimer = setTimeout(() => {
+      const { seen: s, width, height, stageKey: key } = latest.current;
+      if (shown.current !== layer && incoming.current !== layer) return;
+      if (layer.under !== null) void makeStill(layer, layer.under, { width, height }, null);
+      if (layer.over !== null && s !== null && layer.size === key) void makeStill(layer, layer.over, { width: s.width, height: s.height }, layer.drawn);
+    }, STILL_QUIET_MS);
+  };
+
+  /**
+   * The view figure has been given `param` and is about to draw it. The slide lets go when that frame
+   * is presented (`surface.presents` counts them), so both reach the screen together. Guessing the
+   * frame instead showed the old drawing unslid when the draw came later: a jump back and forth.
+   */
+  const viewDrawn = (layer: Layer, param: string): void => {
+    const s = latest.current.seen;
+    if (layer.drawn !== null && viewParam(layer.drawn) === param) return;
+    const [x, y, scale] = param.split(" ").map(Number);
+    if (s === null || x === undefined || y === undefined || scale === undefined || !(scale > 0)) return;
+    // The view asked for, exactly (the param rounds it), so a view at rest has no leftover slide.
+    const view = layer.asked !== null && viewParam(layer.asked) === param ? layer.asked : { ...s, x, y, scale };
+    const landing = ++layer.landing;
+    const surface = layer.scene?.surface;
+    const from = surface?.presents ?? 0;
+    const current = (): boolean => layer.landing === landing && (shown.current === layer || incoming.current === layer);
+    const land = (): void => {
+      layer.drawn = view;
+      place(layer, false);
+      restill(layer);
+    };
+    const check = (): void => {
+      if (!current()) return;
+      if (surface === undefined || surface.presents > from) land();
+      else requestAnimationFrame(check);
+    };
+    // A live SVG shows the frame in a microtask queued by the draw that follows this call: two
+    // microtasks from here is after it, and before the browser renders. The GPU presents after
+    // its own waits: look again each frame.
+    queueMicrotask(() => queueMicrotask(check));
   };
 
   useEffect(() => {
@@ -151,7 +233,7 @@ export function FigureHost({ figure, moment, history, medium, width, height, vie
     if (host === null || version === "" || !ready) return;
     // A newer build replaces one still mounting.
     if (incoming.current !== null) disposeLayer(incoming.current);
-    const layer: Layer = { el: document.createElement("div"), under: null, over: null, aware: false, wants: false, size: "", drawn: null, timer: undefined, asked: 0 };
+    const layer: Layer = { el: document.createElement("div"), under: null, over: null, aware: false, wants: false, size: "", drawn: null, timer: undefined, asked: null, landing: 0, stillTimer: undefined, stillTries: 0 };
     layer.el.className = "figure-layer incoming";
     host.append(layer.el);
     incoming.current = layer;
@@ -194,12 +276,13 @@ export function FigureHost({ figure, moment, history, medium, width, height, vie
       // The stage may have changed size, or the view moved, while it mounted.
       if (layer.wants && layer.size !== latest.current.stageKey) setRemount((n) => n + 1);
       else place(layer);
+      restill(layer);
     };
     const fig = (): Fig => {
       const el = document.createElement("div");
       el.className = "figure-fig";
       layer.el.append(el);
-      return { el, mounted: null };
+      return { el, mounted: null, still: null };
     };
     if (medium === "svg" || moment !== null) {
       // A static SVG: an image of the work, zoomed like a picture. Nothing in it runs.
@@ -224,6 +307,7 @@ export function FigureHost({ figure, moment, history, medium, width, height, vie
           transport: true, onWakeChange: () => queueMicrotask(reportWake),
           inspect: scene => {
             layer.scene = scene;
+            if (layer.over !== null) layer.over.scene = scene;
             // inspect runs before the first draw. Dapple installs the panel
             // and transport only once that draw reaches the surface.
             void scene.surface.drawn.then(painted).then(swap).catch(failed);
@@ -232,6 +316,8 @@ export function FigureHost({ figure, moment, history, medium, width, height, vie
             if (event.type === "button") layer.under?.mounted?.press(event.name);
             if (shown.current === layer && event.summary) setSummary(JSON.stringify(event.summary));
             queueMicrotask(reportWake);
+            // What it draws may have changed, here and (a mirrored param, a button) in the copy under it.
+            restill(layer);
           },
         };
         layer.wants = drawsView(module);
@@ -250,7 +336,7 @@ export function FigureHost({ figure, moment, history, medium, width, height, vie
         under.el.inert = true;
         const over = (layer.over = fig());
         place(layer, false);
-        under.mounted = mountFigure(under.el, { module, ...(manifest && { manifest }), panel: false, autoplay: false, onError: failed });
+        under.mounted = mountFigure(under.el, { module, ...(manifest && { manifest }), panel: false, autoplay: false, onError: failed, inspect: (scene) => void (under.scene = scene) });
         // The view figure's canvas is the stage, and it starts at the view on show. The person's
         // param changes on it are passed down, so what shows under it matches.
         const mirrored = new Map<string, unknown>();
@@ -259,6 +345,7 @@ export function FigureHost({ figure, moment, history, medium, width, height, vie
           module: { ...(module as object), size: { width: s!.width, height: s!.height } },
           initialParams: { view: viewParam(s!) },
           onParamsChange: (values) => {
+            if (typeof values["view"] === "string") viewDrawn(layer, values["view"]);
             for (const [name, value] of Object.entries(values)) {
               if (name === "view" || mirrored.get(name) === value || value === undefined) continue;
               mirrored.set(name, value);

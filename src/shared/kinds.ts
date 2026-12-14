@@ -42,6 +42,7 @@ export const KINDS: Readonly<Record<string, Kind>> = {
       "A request that describes a map is enough to draw it from, in words alone; one that describes nothing (a blank start) gets nothing drawn. When the person paints, the paint is rough intent, not exact edges: land on the ocean base, then mountains, inland water and rivers.",
       "Interpret it like a mapmaker: coastlines can be roughened, rivers should run downhill to water, ranges can follow the painted mass.",
       "Labels are names to letter on the map; a label with an area names that region.",
+      "A large map the person zooms into: draw its terrain in dapple regions with cull boxes, and keep marks inside a coast by testing points against it, not by a d.clip or d.mask around all of the terrain (measured: such a clip made each frame of a pan five times slower).",
     ].join(" "),
   },
   picture: {

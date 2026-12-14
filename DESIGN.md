@@ -133,7 +133,25 @@ It is told the view only once the view holds still (180 ms): while the person
 pans or zooms, its last drawing is slid and scaled to follow, over a second
 copy of the drawing that draws the whole work once and zooms like a picture,
 so what the slide uncovers is not blank. A redraw per movement made a busy
-map stutter.
+map stutter. The slide lets go in the frame the figure presents the new view
+(dapple's `surface.presents` counts frames), not a frame guessed from when it
+was asked: on a slow page the guess came first and the old drawing showed
+unslid, a jump back and forth at the end of a pan. Slid right off the stage,
+the figure waits in place unseen, since dapple puts a figure that is off
+screen to sleep and it would never draw.
+
+When dapple draws the figure as live SVG, what moves is a still of it: its
+SVG drawn once into a canvas (`src/client/app/figure-still.ts`). The copy
+under shows its still always; the figure that draws the view shows its own
+while it slides and the live SVG at rest. A still is made 60 ms after each
+new drawing and after input, and takes about 200 ms more, so a move begun
+sooner slides the live SVG until the still is ready. Measured on a map of
+10,000 SVG elements (14 December 2026, headless Chrome): with two live
+copies Chrome spent 100 to 125 ms on each moved frame, nearly all of it
+making compositor layers again (`Layerize`); with stills, 8 to 10 ms. The
+cost came from dapple's clipped groups (`opacity="0.9999"` with a
+`clip-path`) around large parts of the map, and any change of transform on
+the page paid it. A figure on the GPU is a canvas already and has no still.
 
 ### Mounts and moments
 

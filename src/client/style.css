@@ -186,6 +186,10 @@ button { font: inherit; color: inherit; }
 .figure-layer { position: absolute; inset: 0; }
 .figure-fig { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .figure-svg { display: block; width: 100%; height: 100%; user-select: none; }
+/* A still of a live SVG figure (figure-still.ts), shown in its place: while it slides, and always for the whole-work copy under a drawing that draws the view. Hidden, the SVG costs the compositor nothing. */
+.figure-host .figure-still { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: none; pointer-events: none; }
+.figure-host .figure-fig.still > .figure-still { display: block; }
+.figure-fig.still .dapple-svg { visibility: hidden; }
 .figure-layer.incoming { opacity: 0; }
 .figure-layer.stale { filter: grayscale(0.7) brightness(1.08); opacity: 0.55; transition: filter 0.3s 0.15s, opacity 0.3s 0.15s; }
 /* (The grey waits 150 ms, so a quick swap does not flash.) */
