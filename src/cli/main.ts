@@ -404,9 +404,19 @@ export async function main(argv: string[]): Promise<void> {
   }
   if (command === "migrate") {
     const { migrate } = await import("../node/migrate.js");
-    const result = await migrate(resolve(need(args, 1, "a work directory")[0]!), v.write === true);
+    const dir0 = resolve(need(args, 1, "a work directory")[0]!);
+    const result = await migrate(dir0, v.write === true);
     console.log(result.report);
     if (!result.ok) process.exitCode = 1;
+    // The studio's thumbnail is the latest render, and one from before the migration is in the old layout.
+    if (result.ok && v.write === true) {
+      try {
+        const r = render(dir0);
+        console.log(r.ok ? `Rendered ${r.snapshot}` : `Could not render the migrated work:\n${r.output}`);
+      } catch (error) {
+        console.log(`Could not render the migrated work: ${String(error)}`);
+      }
+    }
     return;
   }
   if (command === "init") {
