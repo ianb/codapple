@@ -1,0 +1,40 @@
+name: Site
+# Publishes site/ to the `site` branch. dappledraw.dev's deploy (in the dapple
+# repository) copies that branch to /codapple/. If the DAPPLE_DISPATCH_TOKEN
+# secret is set, this also asks dapple to deploy now; without it the page
+# changes at dapple's next deploy.
+on:
+  push:
+    branches: [main]
+    paths: ["site/**", ".github/workflows/site.yml"]
+permissions:
+  contents: write
+concurrency:
+  group: site
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Push site/ to the site branch
+        run: |
+          cd site
+          git init -q -b site
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Site from $GITHUB_SHA"
+          git push -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" site
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Ask dapple to deploy
+        env:
+          DISPATCH_TOKEN: ${{ secrets.DAPPLE_DISPATCH_TOKEN }}
+        if: ${{ env.DISPATCH_TOKEN != '' }}
+        run: |
+          curl -fsS -X POST \
+            -H "Authorization: Bearer $DISPATCH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/ianb/dapple/dispatches \
+            -d '{"event_type":"codapple-site"}'
