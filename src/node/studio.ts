@@ -13,7 +13,8 @@ import type { Medium, WorkInfo } from "../shared/work.js";
 import { mediumOf, MEDIUMS } from "../shared/work.js";
 import { KINDS, kindOf } from "../shared/kinds.js";
 import { CHAT_THREAD, openThreads, plainText, threads, transition } from "../shared/journal.js";
-import { appendEntry, initWork, JOURNAL_FILE, LOCAL_DIR, newId, readInfo, readJournal, WORK_FILE, WorkError } from "./work.js";
+import { MANIFEST } from "./figure.js";
+import { appendEntry, initWork, JOURNAL_FILE, LOCAL_DIR, newId, readInfo, readJournal, isWork, writeInfo, WorkError } from "./work.js";
 
 const KINDS_DIR = fileURLToPath(new URL("../kinds/", import.meta.url));
 
@@ -26,7 +27,7 @@ export type StudioWork = { path: string; info: WorkInfo; changed: string | null;
 
 /**
  * The studio's drawings, newest change first. A drawing is a folder with a
- * work.json; other folders are groups (or anything else) and are looked
+ * dapple.json or SVG work.json; other folders are groups (or anything else) and are looked
  * through. A drawing's own folder is not looked into: drawings do not nest.
  */
 export function listWorks(studio: string): StudioWork[] {
@@ -35,7 +36,7 @@ export function listWorks(studio: string): StudioWork[] {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       if (!e.isDirectory() || e.name.startsWith(".") || e.name === "node_modules") continue;
       const d = join(dir, e.name);
-      if (existsSync(join(d, WORK_FILE))) out.push(describe(studio, d));
+      if (isWork(d)) out.push(describe(studio, d));
       else walk(d);
     }
   };
@@ -66,14 +67,15 @@ export function checkPath(studio: string, path: string): string {
   if (!/^[a-z0-9][a-z0-9-]*(\/[a-z0-9][a-z0-9-]*)*$/.test(path)) throw new WorkError(`"${path}" is not a drawing path: lowercase letters, digits and dashes, with / between folders`);
   const parts = path.split("/");
   for (let i = 1; i < parts.length; i++) {
-    if (existsSync(join(studio, ...parts.slice(0, i), WORK_FILE))) throw new WorkError(`${parts.slice(0, i).join("/")} is a drawing: drawings do not go inside drawings`);
+    if (isWork(join(studio, ...parts.slice(0, i)))) throw new WorkError(`${parts.slice(0, i).join("/")} is a drawing: drawings do not go inside drawings`);
   }
   return join(studio, ...parts);
 }
 
 function needWork(studio: string, path: string): string {
   const dir = checkPath(studio, path);
-  if (!existsSync(join(dir, WORK_FILE))) throw new WorkError(`no drawing at ${path}`);
+  if (!isWork(dir)) throw new WorkError(`no drawing at ${path}`);
+  if (mediumOf(readInfo(dir)) === "dapple" && !existsSync(join(dir, MANIFEST))) throw new WorkError(`Review codapple migrate ${path} before changing this work`);
   return dir;
 }
 
@@ -133,7 +135,7 @@ export function moveWork(studio: string, from: string, to: string): string {
     rmSync(src, { recursive: true, force: true });
   }
   const info = readInfo(dst);
-  writeFileSync(join(dst, WORK_FILE), `${JSON.stringify({ ...info, formerly: [...(info.formerly ?? []), from] }, null, 2)}\n`);
+  writeInfo(dst, { ...info, formerly: [...(info.formerly ?? []), from] });
   return commit(studio, `move ${from} to ${to}`, [from, to]);
 }
 
@@ -145,13 +147,13 @@ export function copyWork(studio: string, from: string, to: string, title?: strin
   cpSync(src, dst, { recursive: true, filter: (f) => !relative(src, f).startsWith(LOCAL_DIR) });
   writeFileSync(join(dst, JOURNAL_FILE), "");
   const { formerly: _, ...info } = readInfo(src);
-  writeFileSync(join(dst, WORK_FILE), `${JSON.stringify({ ...info, title: title ?? `${info.title} (copy)`, intention: "" }, null, 2)}\n`);
+  writeInfo(dst, { ...info, title: title ?? `${info.title} (copy)`, intention: "" });
   return commit(studio, `copy ${from} to ${to}`, [to]);
 }
 
 export function renameWork(studio: string, path: string, title: string): string {
   const dir = needWork(studio, path);
-  writeFileSync(join(dir, WORK_FILE), `${JSON.stringify({ ...readInfo(dir), title }, null, 2)}\n`);
+  writeInfo(dir, { ...readInfo(dir), title });
   return commit(studio, `rename ${path}: "${title}"`, [path]);
 }
 
@@ -171,9 +173,9 @@ export function tellWork(studio: string, path: string, text: string): string {
   return thread;
 }
 
-/** A kind's starter sketch: what a new drawing of that kind begins as. */
+/** A kind's starter figure: what a new drawing of that kind begins as. */
 export function template(kind: string): string {
-  return readFileSync(join(KINDS_DIR, kindOf(kind).id, "starter-tea.ts"), "utf8");
+  return readFileSync(join(KINDS_DIR, kindOf(kind).id, "figure.ts"), "utf8");
 }
 
 export function kindList(): string {
@@ -208,7 +210,7 @@ export const STUDIO_USAGE = `codapple studio <command>: the studio agent's comma
   rename <path> <title>         change a drawing's title
   rm <path>                     remove a drawing (it stays in git history)
   kinds                         the kinds of drawing and their paint layers
-  template <kind>               the starter sketch a new drawing of that kind begins as
+  template <kind>               the starter figure a new drawing of that kind begins as
   chat                          the conversation with the person
   say <text>                    say something to the person and keep working
   reply <text>                  answer the person; ends your turn`;
@@ -234,7 +236,7 @@ export function runStudio(studio: string, argv: readonly string[]): string {
     case "new": {
       const title = need(1, "a title").join(" ");
       const path = v.path ?? freePath(studio, title);
-      if (v.medium === undefined || !(MEDIUMS as readonly string[]).includes(v.medium)) throw new WorkError(`new needs --medium ${MEDIUMS.join("|")}: a dapple sketch (it can move, take input, draw closer views) or one static SVG; it cannot change later`);
+      if (v.medium === undefined || !(MEDIUMS as readonly string[]).includes(v.medium)) throw new WorkError(`new needs --medium ${MEDIUMS.join("|")}: a still or interactive Dapple figure, or a standalone SVG file`);
       newWork(studio, path, { title, medium: v.medium as Medium, ...(v.kind === undefined ? {} : { kind: v.kind }), ...(v.intention === undefined ? {} : { intention: v.intention }) });
       return `made ${path}${v.intention === undefined ? "" : " (its agent starts on the intention)"}`;
     }

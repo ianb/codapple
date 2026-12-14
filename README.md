@@ -12,3 +12,48 @@ Talking needs a local transcriber for word timings: `uv tool install
 parakeet-mlx` (Apple silicon; the model downloads on first use), or whisper.cpp
 (`whisper-cli`) with `~/.cache/whisper/ggml-small.en.bin`. Without either, the
 browser's live transcript is used.
+
+## Start a figure
+
+```sh
+pnpm install
+node bin/codapple.js init works/harbor --medium dapple --kind map --title Harbor
+node bin/codapple.js serve works/harbor --agent external
+```
+
+Open [the editor](http://localhost:5310/). From the work folder an external
+agent runs `codapple read` and `codapple wait` with this repository's bin on
+PATH. Use `--agent mock` for a scripted reply. In a studio, use
+`codapple studio new Harbor --medium dapple`.
+
+A Dapple work is a figure directory. Edit `figure.ts` and the authored parts
+of `dapple.json`. Dapple copies `accepts` and `size` from code into the manifest.
+`accepts` declares which inputs the figure receives. A moment's `inputs`
+names a sibling recording. Codapple keeps its own metadata in `hosts.codapple`.
+
+Supported untimed figures display as SVG automatically. From this repository,
+`pnpm dapple svg works/harbor --out harbor.svg` exports the initial drawing
+without a GPU. Add `--moment start` to export a named moment. Check for
+[omissions and visual differences](https://github.com/ianb/dapple/blob/main/docs/svg.md#renderer-coverage).
+Choose `--medium svg` to edit `drawing.svg` itself as the source.
+
+Use the hand tool for figure input. Choose a moment to see its snapshot,
+or Live figure to start again. Keep moment records inputs for the current
+state on figures with a fixed logical size. In the work, `codapple render`
+refreshes the manifest and renders the preview. Try `codapple render --moment
+start`, or `codapple render --inputs tour.json` for a sequence. For timed
+figures, `--ticks 41` includes tick 40. Rendering Dapple PNGs needs a GPU
+adapter. See [the design](DESIGN.md) for the recording limits and formats.
+
+## Upgrade an existing work
+
+Review a copy first. From this repository, run
+`node bin/codapple.js migrate <copy>`. The default is a dry run. Add
+`--write` to install the conversion with local backups. No commit is made.
+Look at the result, check any warnings, then commit the reviewed changes in
+the work. Standalone SVG works need no conversion.
+
+`pnpm typecheck` and `pnpm test` check the code and CPU behavior.
+`pnpm test:e2e` needs local servers, headless Chrome, GPU access and the
+voice tools above. See the [browser checklist](test/e2e/README.md) for
+headless screenshots and [AGENTS.md](AGENTS.md) for the development loop.

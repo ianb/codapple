@@ -15,7 +15,7 @@ function snapshot(): WorkSnapshot {
     info: { kind: "map", title: "t", intention: "", width: 1200, height: 860 },
     entries: [],
     history: [],
-    sketch: { version: "abc123abc123" },
+    figure: { version: "abc123abc123" },
     agent: { adapter: "external", running: false },
   };
 }
@@ -443,9 +443,9 @@ function withHistory(): Model {
   return { ...m, work: { ...m.work!, history } };
 }
 const key = (k: string, meta = false, shift = false): Msg => ({ type: "key", key: k, meta, shift });
-const atReply = (fx: Effect[], sketch: unknown = { version: "old0old0old0" }) => {
+const atReply = (fx: Effect[], figure: unknown = { version: "old0old0old0" }) => {
   const req = http(fx).find((e) => e.path.startsWith("/api/at/"))!;
-  return { type: "reply", id: req.id, ok: true, data: { paint: { layers: {}, labels: [] }, entries: [], sketch } } satisfies Msg;
+  return { type: "reply", id: req.id, ok: true, data: { paint: { layers: {}, labels: [] }, entries: [], figure } } satisfies Msg;
 };
 
 test("history: ← from now steps to the newest commit and asks for it; ← and → step; → at the newest stays in history", () => {
@@ -455,7 +455,7 @@ test("history: ← from now steps to the newest commit and asks for it; ← and 
   const b = fold(a.m, [atReply(a.fx), key("ArrowLeft"), key("ArrowLeft"), key("ArrowLeft")]);
   assert.equal(b.m.past!.sha, "c1"); // the oldest stops there
   // The drawing from before stays shown while the next commit's loads.
-  assert.deepEqual(b.m.past!.sketch, { version: "old0old0old0" });
+  assert.deepEqual(b.m.past!.figure, { version: "old0old0old0" });
   const c = fold(b.m, [key("ArrowRight"), key("ArrowRight"), key("ArrowRight")]);
   assert.equal(c.m.past!.sha, "c3");
   assert.notEqual(c.m.past, null); // back to now is its own act
@@ -467,7 +467,7 @@ test("history: a late answer for a commit stepped past is dropped; the canvas do
   const a = fold(withHistory(), [{ type: "historyStep", delta: 1 }]);
   const b = fold(a.m, [{ type: "historyStep", delta: 1 }, atReply(a.fx, { version: "c3c3c3c3c3c3" })]);
   assert.equal(b.m.past!.sha, "c2");
-  assert.equal(b.m.past!.sketch, undefined);
+  assert.equal(b.m.past!.figure, undefined);
   const c = fold(b.m, [ptr("down", 10, 10, 0), ptr("move", 50, 50, 10), ptr("up", 50, 50, 20)]);
   assert.deepEqual(c.m.composer.marks, []);
 });
@@ -580,4 +580,32 @@ test("the hand pans on a drag and makes no marks", () => {
   const a = fold(plain(), [{ type: "tool", tool: { mode: "pan" } }, ptr("down", 10, 10, 0), ptr("move", 50, 50, 10), ptr("up", 50, 50, 20)]);
   assert.deepEqual(a.m.composer.marks, []);
   assert.equal(a.m.gesture, null);
+});
+
+test("the figure push after Keep moment adds the new choice and a duplicate push keeps the selection", () => {
+  const work = snapshot();
+  const start = { at: 0 };
+  work.figure.manifest = { moments: { start }, preview: "start" };
+  const live = fold(initModel({ session: "s" }), [
+    { type: "server", event: { type: "hello", build: "b1", work } },
+    { type: "figureRun", version: work.figure.version, ok: true },
+  ]).m;
+  const Lit = { inputs: "moment-123-inputs.json", seed: 42, at: 14 };
+  const figure = { version: "def456def456", manifest: { moments: { start, Lit }, preview: "start" } };
+  const push: Msg = { type: "server", event: { type: "figure", figure } };
+  const kept = fold(live, [push]).m;
+  assert.deepEqual(Object.keys(kept.work!.figure.manifest!.moments!), ["start", "Lit"]);
+  assert.equal(kept.moment, null);
+  const replay = fold(kept, [{ type: "moment", name: "Lit" }, push]).m;
+  assert.equal(replay.moment, "Lit");
+});
+
+test("a message names the visible moment only after its snapshot has arrived", () => {
+  const tell: Msg[] = [{ type: "composeText", index: 0, text: "this part" }, { type: "send" }];
+  const selecting: Msg = { type: "moment", name: "Storm" };
+  const run: Msg = { type: "figureRun", ok: true, version: snapshot().figure.version, moment: "Storm" };
+  const posted = (...msgs: Msg[]) => (http(fold(plain(), [...msgs, ...tell]).fx)[0]!.body as { moment?: string }).moment;
+  assert.equal(posted(selecting), undefined);
+  assert.equal(posted(selecting, run), "Storm");
+  assert.equal(posted(selecting, run, { type: "server", event: { type: "figure", figure: { version: "new" } } }), undefined);
 });

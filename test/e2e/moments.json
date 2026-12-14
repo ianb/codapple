@@ -1,0 +1,9 @@
+[
+  { "waitFor": "!!document.querySelector('.figure-layer:not(.incoming) .dapple-svg svg') && !document.querySelector('.dapple-toolbar')" },
+  { "shot": "live" },
+  { "select": ".figure-controls select[aria-label=Moment]", "value": "start" },
+  { "waitFor": "!!document.querySelector('.figure-layer:not(.incoming) img[alt=\"Snapshot of start\"]')" },
+  { "shot": "start" },
+  { "select": ".figure-controls select[aria-label=Moment]", "value": "" },
+  { "waitFor": "!!document.querySelector('.figure-layer:not(.incoming) .dapple-svg svg') && !document.querySelector('.dapple-toolbar')" }
+]

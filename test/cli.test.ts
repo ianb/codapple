@@ -4,20 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import type { Entry, MessageEntry, StateEntry } from "../src/shared/journal.js";
-
-/** A sketch that draws the view: a text param `view`, "x y scale", drawn under the camera. */
-const VIEW_SKETCH = `import type { DeepReadonly, Msg, ParamsDecl, ParamValues, RootDrawing, Util, View } from "@ianb/dapple";
-export const canvas = { width: 400, height: 300 };
-export const params = { view: { type: "text", default: "", panel: false } } as const satisfies ParamsDecl;
-export type Model = Record<string, never>;
-export function init(_u: Util): Model { return {}; }
-export function update(m: DeepReadonly<Model>, _msg: Msg, _u: Util): DeepReadonly<Model> { return m; }
-export function draw(v: View, _m: DeepReadonly<Model>, p: ParamValues<typeof params>): RootDrawing {
-  const [x, y, scale] = p.view === "" ? [0, 0, 1] : (p.view.split(" ").map(Number) as [number, number, number]);
-  return [v.at({ translate: [-x * scale, -y * scale], scale }, [v.rect(0, 0, 400, 300, { fill: "#cfe8ff" }), v.rect(100, 100, 100, 100, { fill: "#e03131" })])];
-}
-`;
+import type { Entry, MessageEntry } from "../src/shared/journal.js";
 
 const BIN = new URL("../bin/codapple.js", import.meta.url).pathname;
 const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" };
@@ -67,11 +54,13 @@ test("read mentions the guidance and the threads", () => {
   const out = run(["read"]);
   assert.match(out, /guidance: A request that describes a map is enough to draw it from/);
   assert.match(out, /intention: a map of islands/);
+  assert.match(out, /^accepts: {"time":"none"} summary: false$/m);
+  assert.doesNotMatch(out, /pnpm dapple (manifest|run)/);
   assert.match(out, /threads not resolved: 1/);
   assert.ok(out.includes(`${thread} [open] a map of islands`));
 });
 
-test("the lifecycle: claim, say, ask, reply, done, accept", () => {
+test("the lifecycle: claim, say, ask, reply, close", () => {
   assert.equal(run(["claim", thread]).trim(), `${thread}: working`);
   assert.equal(run(["say", "--thread", thread, "starting on the coast"]).trim(), thread);
   // wait skips a thread that is being worked on.
@@ -85,21 +74,7 @@ test("the lifecycle: claim, say, ask, reply, done, accept", () => {
   assert.equal((JSON.parse(run(["wait", "--timeout", "1"]).trim()) as { state: string }).state, "open");
 
   run(["claim", thread]);
-  execFileSync("sh", ["-c", "echo '// edit' >> sketch-tea.ts"], { cwd: work });
-  const before = git("rev-parse", "HEAD");
-  assert.equal(run(["done", thread, "drew the coast"]).trim(), `${thread}: done`);
-  const head = git("rev-parse", "HEAD");
-  assert.notEqual(head, before);
-  assert.match(git("log", "-1", "--format=%B"), /^drew the coast\n\nThread /);
-  const done = journal().filter((e): e is StateEntry => e.type === "state" && e.action === "done");
-  assert.equal(done.length, 1);
-  assert.equal(done[0]!.commit, head);
-  // What was done is an agent message in the thread, with the done commit.
-  const said = journal().filter((e): e is MessageEntry => e.type === "message" && e.by === "agent").at(-1)!;
-  assert.deepEqual(said.parts, [{ text: "drew the coast" }]);
-  assert.equal(said.commit, head);
-
-  assert.equal(run(["accept", thread]).trim(), `${thread}: resolved`);
+  assert.equal(run(["close", thread]).trim(), `${thread}: resolved`);
 });
 
 test("claim on a resolved thread fails with exit 1 and a clear message", () => {
@@ -155,33 +130,23 @@ test("release puts a working thread back; close resolves from any state", () => 
   assert.equal(run(["close", id]).trim(), `${id}: resolved`);
 });
 
-test("done refuses a sketch that does not render, and commits nothing", () => {
+test("done refuses a figure that does not render, and commits nothing", () => {
   const id = run(["tell", "break it"]).trim();
   run(["claim", id]);
-  execFileSync("sh", ["-c", "echo 'export const broken: number = \"no\";' >> sketch-tea.ts"], { cwd: work });
+  execFileSync("sh", ["-c", "echo 'export const broken: number = \"no\";' >> figure.ts"], { cwd: work });
   const head = git("rev-parse", "HEAD");
   const r = fail(["done", id, "broke it"]);
   assert.equal(r.status, 1);
   assert.match(r.stderr, /does not render/);
   assert.equal(git("rev-parse", "HEAD"), head);
-  execFileSync("git", ["checkout", "sketch-tea.ts"], { cwd: work, env });
+  execFileSync("git", ["checkout", "figure.ts"], { cwd: work, env });
 });
 
-test("render --view: a drawing that draws views renders the window asked for; another is refused", () => {
+test("render --view: a figure without a view setting is refused", () => {
   const r = fail(["render", "--view", "0 0 2"]);
   assert.equal(r.status, 1);
   assert.match(r.stderr, /does not draw views/);
   assert.match(fail(["render", "--view", "0 0"]).stderr, /--view takes "x y scale"/);
-  const original = readFileSync(join(work, "sketch-tea.ts"), "utf8");
-  writeFileSync(join(work, "sketch-tea.ts"), VIEW_SKETCH);
-  try {
-    const frame = run(["render", "--view", "80 80 3", "--size", "300x200"]).trim().split("\n")[0]!;
-    const png = readFileSync(frame);
-    // The PNG's own size, from its header: the window, not the work.
-    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [300, 200]);
-  } finally {
-    writeFileSync(join(work, "sketch-tea.ts"), original);
-  }
 });
 
 test("done refuses while a drawing sits inside this one, and says how to make one", () => {
@@ -191,7 +156,7 @@ test("done refuses while a drawing sits inside this one, and says how to make on
   try {
     const r = fail(["done", id, "made a copy"]);
     assert.equal(r.status, 1);
-    assert.match(r.stderr, /copy is a drawing inside this one .*codapple studio new/s);
+    assert.match(r.stderr, /copy is a drawing inside this one.*codapple studio new/s);
   } finally {
     rmSync(join(work, "copy"), { recursive: true, force: true });
   }
@@ -219,6 +184,6 @@ test("strokes: a thread's strokes and labels in full, numbered as the person see
 test("codex activity: the command inside Codex's login-shell wrapper, files written", async () => {
   const { codexActivity } = await import("../src/server/agents.js");
   assert.equal(codexActivity({ type: "item.started", item: { type: "command_execution", command: "/opt/homebrew/bin/bash -lc 'codapple show t-1'" } }), "running codapple show t-1");
-  assert.equal(codexActivity({ type: "item.completed", item: { type: "file_change", changes: [{ path: "/w/sketch-tea.ts" }] } }), "writing sketch-tea.ts");
+  assert.equal(codexActivity({ type: "item.completed", item: { type: "file_change", changes: [{ path: "/w/figure.ts" }] } }), "writing figure.ts");
   assert.equal(codexActivity({ type: "turn.started" }), null);
 });

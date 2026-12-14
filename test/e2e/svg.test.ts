@@ -31,11 +31,11 @@ after(async () => {
   await served?.close();
 });
 
-const shownSrc = (o: Opened): Promise<string | null> => o.page.evaluate(() => document.querySelector(".sketch-layer:not(.incoming) img.sketch-svg")?.getAttribute("src") ?? null);
+const shownSrc = (o: Opened): Promise<string | null> => o.page.evaluate(() => document.querySelector(".figure-layer:not(.incoming) img.figure-svg")?.getAttribute("src") ?? null);
 
 test("an SVG drawing: blank to start, shown as an image, and redrawn when its agent changes it", async () => {
   const page = opened.page;
-  assert.ok(!existsSync(join(work, "sketch-tea.ts")));
+  assert.ok(!existsSync(join(work, "figure.ts")));
   assert.match(readFileSync(join(work, "drawing.svg"), "utf8"), /^<svg xmlns="http:\/\/www.w3.org\/2000\/svg" width="800" height="600" viewBox="0 0 800 600">/);
   const first = await shownSrc(opened);
   assert.match(first ?? "", /drawing\.svg\?v=[0-9a-f]{12}$/);
@@ -46,8 +46,12 @@ test("an SVG drawing: blank to start, shown as an image, and redrawn when its ag
   assert.match(log[0]!, /^captioned the picture/);
   assert.match(log.at(-1)!, /^init: picture \(SVG\)/);
   assert.match(readFileSync(join(work, "drawing.svg"), "utf8"), /<text id="codapple-mock-caption"[^>]*>mock agent: a red barn<\/text>\n<\/svg>/);
-  await page.waitForFunction((v) => document.querySelector(".sketch-layer:not(.incoming) img.sketch-svg")?.getAttribute("src") !== v, first, { timeout: 10000 });
-  assert.equal(await page.evaluate(() => document.querySelectorAll(".sketch-layer").length), 1);
+  await page.waitForFunction((v) => {
+    const src = document.querySelector(".figure-layer:not(.incoming) img.figure-svg")?.getAttribute("src");
+    return !!src && src !== v;
+  }, first, { timeout: 10000 });
+  assert.equal(await page.evaluate(() => document.querySelectorAll(".figure-layer").length), 1);
+  if (process.env.CODAPPLE_SHOTS) await page.screenshot({ path: join(process.env.CODAPPLE_SHOTS, "svg-done.png") });
 });
 
 test("codapple render of an SVG drawing: the work at its size, or a view's window with the thread's marks", () => {

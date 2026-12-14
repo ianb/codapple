@@ -1,7 +1,7 @@
 // Kinds of picture. A kind names the paint layers the person can brush, how
 // the page previews them, and the guidance the agent gets. Maps are the first
 // kind, not the only one: "picture" is the generic kind with plain layers.
-// The starter sketch for each kind lives in src/kinds/<id>/.
+// The starter figure for each kind lives in src/kinds/<id>/.
 
 export type LayerDef = {
   id: string;

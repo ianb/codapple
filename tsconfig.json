@@ -15,6 +15,5 @@
     "jsx": "react-jsx",
     "jsxImportSource": "preact"
   },
-  "include": ["src/**/*", "test/**/*"],
-  "exclude": ["src/kinds/**/*"]
+  "include": ["src/**/*", "test/**/*"]
 }

@@ -7,16 +7,16 @@ import type { ClientLogRecord } from "../shared/protocol.js";
 import type { Model, Msg } from "../client/app/model.js";
 import { initModel } from "../client/app/model.js";
 import { update } from "../client/app/update.js";
-import { LOCAL_DIR, findWork, initWork } from "../node/work.js";
+import { LOCAL_DIR, isWork, findWork, initWork } from "../node/work.js";
 import { kindOf } from "../shared/kinds.js";
 import { UsageError } from "./main.js";
 
 export const DEV_USAGE = `usage: codapple dev <tool> [options]
 
-  serve [work] [--agent a] [--port n]   the page with live reload; default work: works/dev (made if missing)
+  serve [work] [--agent a] [--port n]   the page with live reload; default work: works/dev (works/figure-dev if the original needs migration)
   shot [url] [--out png] [--script steps.json] [--size WxH] [--audio wav]
                                         a headless screenshot of the page (default: the running server's)
-                                        --script runs steps first (src/dev/drive.ts: drag, click, type, dispatch, waitFor, shot)
+                                        --script runs steps first (src/dev/drive.ts: drag, click, select, type, dispatch, waitFor, shot)
   state [--work dir]                    the open page's Model, as JSON
   page-log [--work dir]                 the open page's last 500 log records
   logs [stream] [--work dir] [-n N]     the last N lines of .codapple/logs/<stream>.jsonl (server, client, agent)
@@ -27,10 +27,12 @@ export const DEV_USAGE = `usage: codapple dev <tool> [options]
   demo <dir> [--intention text]         a work with sample paint and a first request (an archipelago)`;
 
 const ROOT = resolve(new URL("../../", import.meta.url).pathname);
-const DEV_WORK = join(ROOT, "works/dev");
+// Leave the developer's pre-migration work alone while keeping pnpm dev usable.
+const defaultWork = join(ROOT, "works/dev");
+const DEV_WORK = existsSync(join(defaultWork, "sketch-tea.ts")) && !existsSync(join(defaultWork, "dapple.json")) ? join(ROOT, "works/figure-dev") : defaultWork;
 
 function work(dir: string | undefined): string {
-  return findWork(dir ?? (existsSync(join(process.cwd(), "work.json")) ? process.cwd() : DEV_WORK));
+  return findWork(dir ?? (isWork(process.cwd()) ? process.cwd() : DEV_WORK));
 }
 
 function serverUrl(dir: string): string {
@@ -110,7 +112,7 @@ export async function dev(argv: string[]): Promise<void> {
     }
     case "serve": {
       const target = resolve(positionals[0] ?? DEV_WORK);
-      if (!existsSync(join(target, "work.json"))) {
+      if (!isWork(target)) {
         const kind = kindOf("map");
         initWork(target, { kind: kind.id, title: "Dev map", intention: "", width: kind.size[0], height: kind.size[1] });
       }
@@ -138,10 +140,10 @@ export async function dev(argv: string[]): Promise<void> {
         }
         await opened.page.screenshot({ path: out });
         console.log(out);
+      } finally {
         // dapple's canvas-format note is expected in headless Chrome; anything else is worth reading.
         const problems = opened.console.filter((l) => /^\[(error|pageerror|warning)\]/.test(l) && !l.includes("configured with a different format"));
         if (problems.length > 0) console.log(`console:\n${problems.join("\n")}`);
-      } finally {
         await opened.close();
       }
       return;

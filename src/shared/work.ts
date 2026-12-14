@@ -4,7 +4,7 @@
 import type { Vec2 } from "./journal.js";
 
 export type WorkInfo = {
-  /** The kind of picture: which paint layers and starter sketch it has (kinds.ts). */
+  /** The kind of picture: which paint layers and starter figure it has (kinds.ts). */
   kind: string;
   title: string;
   /** What the person set out to make, in their words: the first instruction. */
@@ -13,7 +13,7 @@ export type WorkInfo = {
   height: number;
   /**
    * What the drawing is made as, chosen when it is made and kept: "dapple", a
-   * dapple TEA sketch (sketch-tea.ts: it can move, take input and draw the
+   * dapple figure (figure.ts: it can move, take input and draw the
    * view), or "svg", a static SVG file (drawing.svg). Missing: "dapple", as
    * every drawing was before SVG.
    */
@@ -31,11 +31,11 @@ export function mediumOf(info: Pick<WorkInfo, "medium">): Medium {
 
 /** The file the agent draws in: a medium's one drawing file. */
 export function drawingFile(medium: Medium): string {
-  return medium === "svg" ? "drawing.svg" : "sketch-tea.ts";
+  return medium === "svg" ? "drawing.svg" : "figure.ts";
 }
 
 /** A medium as people read it. */
-export const MEDIUM_TITLES: Record<Medium, string> = { dapple: "dapple sketch", svg: "SVG" };
+export const MEDIUM_TITLES: Record<Medium, string> = { dapple: "Dapple figure", svg: "Standalone SVG" };
 
 /** A brush stroke being drawn on the page (it becomes a paint mark in the message). `size` is the brush diameter in work units. */
 export type Stroke = { id: string; erase?: boolean; size: number; points: Vec2[] };

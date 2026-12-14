@@ -43,14 +43,14 @@ button { font: inherit; color: inherit; }
 .sheet { position: absolute; left: 0; top: 0; transform-origin: 0 0; box-shadow: 0 2px 14px rgb(0 0 0 / 14%); }
 .sheet > * { position: absolute; left: 0; top: 0; }
 .base { width: 100%; height: 100%; }
-.sketch-host canvas { display: block; }
-.sketch-host { pointer-events: none; position: absolute; inset: 0; }
+.figure-host canvas { display: block; }
+.figure-host { pointer-events: none; position: absolute; inset: 0; }
 .sheet.over { box-shadow: none; pointer-events: none; }
 .sheet.over > * { pointer-events: auto; }
 /* The conversation's marks over the drawing: never in the way of a click or a stroke. */
 .overlay { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .label-input { transform: translate(-50%, -50%); font: 600 18px Georgia, serif; padding: 2px 6px; border: 1px solid var(--accent); border-radius: 4px; width: 180px; text-align: center; }
-.sketch-error { position: absolute; left: 10px; bottom: 10px; right: 10px; padding: 8px 10px; background: #fff5f5; border: 1px solid #ffc9c9; color: #c92a2a; border-radius: 6px; font: 12px ui-monospace, monospace; white-space: pre-wrap; max-height: 40%; overflow: auto; }
+.figure-error { position: absolute; left: 10px; bottom: 10px; right: 10px; padding: 8px 10px; background: #fff5f5; border: 1px solid #ffc9c9; color: #c92a2a; border-radius: 6px; font: 12px ui-monospace, monospace; white-space: pre-wrap; max-height: 40%; overflow: auto; }
 
 .conversation { border-left: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
 .agent-line { padding: 8px 12px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 13px; }
@@ -101,8 +101,10 @@ button { font: inherit; color: inherit; }
 .send { background: var(--ink); color: #fff; border-color: var(--ink); }
 .send:disabled { opacity: 0.4; }
 /* dapple fits a figure to the viewport; here it must match the sheet exactly, so the paint overlay lines up. */
-.sketch-host .dapple-figure, .sketch-host .dapple-stage { width: 100% !important; margin: 0 !important; padding: 0 !important; }
-.sketch-host .dapple-canvas { width: 100% !important; height: 100% !important; }
+.figure-host .dapple-figure, .figure-host .dapple-stage { width: 100% !important; margin: 0 !important; padding: 0 !important; }
+.figure-host .dapple-canvas { width: 100% !important; height: 100% !important; }
+/* The live SVG sits at z-index 1 above the canvas. Keep on-map controls visible. */
+.figure-host .dapple-stage > .dapple-overlay-input { z-index: 2; }
 
 .tabs { display: flex; gap: 2px; padding: 6px 8px 0; border-bottom: 1px solid var(--line); }
 .tabs button { border: 1px solid transparent; border-bottom: none; background: none; padding: 5px 12px; border-radius: 6px 6px 0 0; cursor: pointer; color: var(--muted); }
@@ -181,11 +183,11 @@ button { font: inherit; color: inherit; }
 .agent-break::before, .agent-break::after { content: ""; flex: 1; border-top: 2px solid #ced4da; }
 
 /* The drawing swaps without a blank: a new build mounts hidden over the old one, which greys while it waits. */
-.sketch-layer { position: absolute; inset: 0; }
-.sketch-fig { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
-.sketch-svg { display: block; width: 100%; height: 100%; user-select: none; }
-.sketch-layer.incoming { opacity: 0; }
-.sketch-layer.stale { filter: grayscale(0.7) brightness(1.08); opacity: 0.55; transition: filter 0.3s 0.15s, opacity 0.3s 0.15s; }
+.figure-layer { position: absolute; inset: 0; }
+.figure-fig { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.figure-svg { display: block; width: 100%; height: 100%; user-select: none; }
+.figure-layer.incoming { opacity: 0; }
+.figure-layer.stale { filter: grayscale(0.7) brightness(1.08); opacity: 0.55; transition: filter 0.3s 0.15s, opacity 0.3s 0.15s; }
 /* (The grey waits 150 ms, so a quick swap does not flash.) */
 
 /* A mark whose chip was clicked: two rings pulse out from it. */
@@ -195,7 +197,19 @@ button { font: inherit; color: inherit; }
 .message .chip { cursor: pointer; }
 
 /* The Use tool: the drawing takes the pointer. */
-.stage.use .sketch-host { pointer-events: auto; }
+.stage.use .figure-host { pointer-events: auto; }
 
 /* The conversation follows its own bottom; the browser's scroll anchoring would hold it up as images load. */
 .conversation .threads { overflow-anchor: none; }
+
+/* Keep mount controls reachable even when the sheet extends past the window. */
+.figure-controls {
+  position: absolute; right: 10px; top: 10px; max-width: min(480px, 92%); max-height: 40%; overflow: auto;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 6px 8px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px; cursor: auto; font-size: 12px;
+}
+.figure-controls select, .figure-controls button { max-width: 100%; border: 1px solid var(--line); border-radius: 5px; background: white; color: var(--ink); padding: 4px 6px; font: inherit; cursor: pointer; }
+.figure-controls output { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.figure-controls .dapple-params { margin-top: 4px; }
+.figure-controls .dapple-param-name { color: var(--ink); }
+.figure-layer.incoming { pointer-events: none; }

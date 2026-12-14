@@ -5,7 +5,7 @@
 import type { Entry, Mark, Part, Shape, Vec2 } from "../../shared/journal.js";
 import { CHAT_THREAD } from "../../shared/journal.js";
 import type { Kind } from "../../shared/kinds.js";
-import type { ServerEvent, SketchState, TranscribeResult, WorkSnapshot } from "../../shared/protocol.js";
+import type { ServerEvent, FigureState, TranscribeResult, WorkSnapshot } from "../../shared/protocol.js";
 import type { Stroke } from "../../shared/work.js";
 
 /** The shapes the Point-at tools make (paint and label marks come from the paint and label tools). */
@@ -92,8 +92,10 @@ export type Model = {
   composer: Composer;
   /** The work this page's kept state belongs to (WorkSnapshot.id). */
   workId: string | null;
-  /** What the sketch host last reported: the version it mounted, or why it failed. */
-  sketchRun: { version: string; ok: boolean; error?: string } | null;
+  /** Requested moment. The last successful mount tells us what is actually visible. */
+  moment: string | null;
+  /** What the figure host last reported: the version it mounted, or why it failed. */
+  figureRun: { moment?: string; version: string; ok: boolean; error?: string } | null;
   /** The side panel: the threads, or the general chat. */
   panel: "threads" | "chat";
   /** The thread whose marks are shown on the canvas and whose messages the panel shows. */
@@ -122,13 +124,13 @@ export type Model = {
 
 /**
  * History: the work as of a commit, instead of now. The conversation comes
- * from the commit, and the drawing is the sketch as it was then (`sketch`:
+ * from the commit, and the drawing is the figure as it was then (`figure`:
  * undefined while it loads, null when that commit had none).
  */
 export type Past = {
   sha: string;
   entries: Entry[];
-  sketch?: SketchState | null;
+  figure?: FigureState | null;
 };
 
 export type PendingKind = "message" | "transcribe" | "accept" | "at" | "model";
@@ -159,7 +161,8 @@ export type Msg =
   | { type: "showMark"; mark: string; shape: Shape }
   | { type: "flashEnd"; mark: string }
   | { type: "composeCaret"; index: number; offset: number }
-  | { type: "sketchRun"; version: string; ok: boolean; error?: string }
+  | { type: "moment"; name: string | null }
+  | { type: "figureRun"; moment?: string; version: string; ok: boolean; error?: string }
   /** accept a done thread; close any thread the person no longer wants. */
   | { type: "accept"; thread: string; action?: "close" }
   | { type: "voiceStart"; t: number }
@@ -220,7 +223,8 @@ export function initModel(flags: Flags): Model {
     composer: EMPTY_COMPOSER,
     panel: "chat",
     workId: null,
-    sketchRun: null,
+    moment: null,
+    figureRun: null,
     focus: CHAT_THREAD,
     past: null,
     hoverMark: null,

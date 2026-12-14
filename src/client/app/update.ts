@@ -5,7 +5,7 @@
 import type { Mark, SeenView, Shape, Vec2 } from "../../shared/journal.js";
 import { CHAT_THREAD, shapeCenter } from "../../shared/journal.js";
 import { KINDS } from "../../shared/kinds.js";
-import type { SketchState, TranscribeResult, WorkSnapshot } from "../../shared/protocol.js";
+import type { FigureState, TranscribeResult, WorkSnapshot } from "../../shared/protocol.js";
 import type { Stroke } from "../../shared/work.js";
 import { interleave, spreadWords } from "../../shared/voice.js";
 import type { Composer, Effect, MarkShape, Model, Msg, Recording, Segment } from "./model.js";
@@ -131,7 +131,7 @@ export function update(m: Model, msg: Msg): Result {
           const sameWork = m.workId === e.work.id;
           const tool = m.tool.mode === "paint" && kind !== null && !kind.layers.some((l) => l.id === (m.tool as { layer: string }).layer) ? { mode: "paint" as const, layer: kind.layers[0]!.id, erase: false } : m.tool;
           // A half-written message kept across a reload stays, if it was written on this work.
-          const fresh = sameWork ? m : { ...m, composer: EMPTY_COMPOSER, undo: [], redo: [], focus: CHAT_THREAD, panel: "chat" as const, fitted: true };
+          const fresh = sameWork ? m : { ...m, moment: null, figureRun: null, composer: EMPTY_COMPOSER, undo: [], redo: [], focus: CHAT_THREAD, panel: "chat" as const, fitted: true };
           return [refit({ ...fresh, workId: e.work.id, build: e.build, work: e.work, kind, tool, connection: "live" }), []];
         }
         case "entries":
@@ -139,8 +139,8 @@ export function update(m: Model, msg: Msg): Result {
           return [withWork(m, (w) => ({ ...w, entries: [...w.entries, ...e.entries.slice(Math.max(0, w.entries.length - e.from))] })), []];
         case "history":
           return [withWork(m, (w) => ({ ...w, history: e.history })), []];
-        case "sketch":
-          return [withWork(m, (w) => ({ ...w, sketch: e.sketch })), []];
+        case "figure":
+          return [withWork({ ...m, moment: e.figure.version === m.work?.figure.version ? m.moment : null }, (w) => ({ ...w, figure: e.figure })), []];
         case "info":
           // A new size: the view fits (or stays within) the new sheet.
           return [refit(withWork(m, (w) => ({ ...w, info: e.info }))), []];
@@ -297,7 +297,7 @@ export function update(m: Model, msg: Msg): Result {
       const [id, m2] = fresh(m, "req");
       // A drawing has one conversation: everything goes to it.
       const seen = seenView(m);
-      const body = { thread: CHAT_THREAD, parts, marks: c.marks, ...(c.speech === null ? {} : { speech: c.speech }), ...(seen === null ? {} : { view: seen }) };
+      const body = { thread: CHAT_THREAD, ...(m.layersShown.render && m.figureRun?.ok && m.figureRun.version === m.work?.figure.version && m.figureRun.moment && { moment: m.figureRun.moment }), parts, marks: c.marks, ...(c.speech === null ? {} : { speech: c.speech }), ...(seen === null ? {} : { view: seen }) };
       return [
         { ...m2, composer: { ...EMPTY_COMPOSER, thread: c.thread, gen: c.gen + 1 }, undo: [], redo: [], typing: false, pending: { ...m2.pending, [id]: "message" }, unsent: { ...m2.unsent, [id]: c } },
         [{ type: "http", id, method: "POST", path: "/api/message", body }],
@@ -305,8 +305,10 @@ export function update(m: Model, msg: Msg): Result {
     }
     case "focus":
       return [{ ...m, focus: msg.thread, composer: { ...m.composer, thread: msg.thread } }, []];
-    case "sketchRun":
-      return [{ ...m, sketchRun: { version: msg.version, ok: msg.ok, ...(msg.error === undefined ? {} : { error: msg.error }) } }, []];
+    case "moment":
+      return [{ ...m, moment: msg.name }, []];
+    case "figureRun":
+      return [{ ...m, figureRun: { ...(msg.moment && { moment: msg.moment }), version: msg.version, ok: msg.ok, ...(msg.error === undefined ? {} : { error: msg.error }) } }, []];
     case "composeCaret":
       return [{ ...m, composer: { ...m.composer, caret: { index: msg.index, offset: msg.offset } } }, []];
     case "panel": {
@@ -455,10 +457,10 @@ export function update(m: Model, msg: Msg): Result {
           return pressed ? update(next, { type: "send" }) : [next, [{ type: "focusComposer" }]];
         }
         case "at": {
-          const d = msg.data as { entries: WorkSnapshot["entries"]; sketch: SketchState | null };
+          const d = msg.data as { entries: WorkSnapshot["entries"]; figure: FigureState | null };
           // A late answer for a commit stepped past is dropped.
           if (base.past === null || base.past.sha !== base.pastRequests[msg.id]) return [{ ...base, pastRequests: dropKey(base.pastRequests, msg.id) }, []];
-          return [{ ...base, pastRequests: dropKey(base.pastRequests, msg.id), past: { ...base.past, entries: d.entries, sketch: d.sketch } }, []];
+          return [{ ...base, pastRequests: dropKey(base.pastRequests, msg.id), past: { ...base.past, entries: d.entries, figure: d.figure } }, []];
         }
         default:
           return [base, []];
@@ -473,7 +475,7 @@ export function update(m: Model, msg: Msg): Result {
 function goToPast(m: Model, sha: string): Result {
   const [id, m2] = fresh(m, "req");
   const prev = m2.past;
-  const past = { sha, entries: prev?.entries ?? [], ...(prev?.sketch === undefined ? {} : { sketch: prev.sketch }) };
+  const past = { sha, entries: prev?.entries ?? [], ...(prev?.figure === undefined ? {} : { figure: prev.figure }) };
   return [{ ...m2, labelDraft: null, gesture: null, pending: { ...m2.pending, [id]: "at" }, pastRequests: { ...m2.pastRequests, [id]: sha }, past }, [{ type: "http", id, method: "GET", path: `/api/at/${sha}` }]];
 }
 

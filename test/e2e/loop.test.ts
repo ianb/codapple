@@ -62,7 +62,9 @@ after(async () => {
 
 test("paint, point and type; the mock agent answers; the drawing updates", async () => {
   const page = opened.page;
-  const firstVersion = await page.evaluate(() => (window as unknown as { codapple: { model: () => { work: { sketch: { version: string } } } } }).codapple.model().work.sketch.version);
+  assert.equal(await page.locator(".dapple-toolbar").count(), 0);
+  await page.locator(".figure-layer:not(.incoming) .dapple-svg svg").first().waitFor();
+  const firstVersion = await page.evaluate(() => (window as unknown as { codapple: { model: () => { work: { figure: { version: string } } } } }).codapple.model().work.figure.version);
   const steps: Step[] = [
     { drag: [[300, 300], [500, 260], [640, 420], [400, 580], [300, 300]] },
     { clickOn: tool({ mode: "mark", shape: "point" }) },
@@ -76,12 +78,13 @@ test("paint, point and type; the mock agent answers; the drawing updates", async
   await drive(page, steps);
   // The agent answers in the one conversation and finishes: no "working" badge, an agent message.
   await page.waitForFunction(() => document.querySelector(".chat .message.by-agent") !== null && document.querySelector(".chat .badge") === null, undefined, { timeout: 20000 });
+  await page.locator(".figure-layer:not(.incoming, .stale) .dapple-svg text").filter({ hasText: "mock agent:" }).first().waitFor();
   if (SHOTS !== undefined) await page.screenshot({ path: join(SHOTS, "loop-done.png") });
 
   const [t] = await threadStates(page);
   assert.equal(t?.state, "done");
 
-  // On disk: painting made no commit (the stroke is in the message), and done committed the agent's sketch change.
+  // On disk: painting made no commit (the stroke is in the message), and done committed the agent's figure change.
   const log = execFileSync("git", ["log", "--format=%s"], { cwd: work, encoding: "utf8" }).trim().split("\n");
   assert.deepEqual(log.length, 2, log.join("\n"));
   assert.match(log.at(-1)!, /^init/);
@@ -96,9 +99,9 @@ test("paint, point and type; the mock agent answers; the drawing updates", async
   );
   assert.deepEqual(message.marks?.map((k) => `${k.shape.kind}${k.shape.layer === undefined ? "" : ` ${k.shape.layer}`}`), ["paint land", "point"]);
 
-  // The page rebuilt the sketch the agent changed.
-  await page.waitForFunction((v) => (window as unknown as { codapple: { model: () => { work: { sketch: { version: string } } } } }).codapple.model().work.sketch.version !== v, firstVersion);
-  assert.match(readFileSync(join(work, "sketch-tea.ts"), "utf8"), /MOCK_CAPTION/);
+  // The page rebuilt the figure the agent changed.
+  await page.waitForFunction((v) => (window as unknown as { codapple: { model: () => { work: { figure: { version: string } } } } }).codapple.model().work.figure.version !== v, firstVersion);
+  assert.match(readFileSync(join(work, "figure.ts"), "utf8"), /MOCK_CAPTION/);
 });
 
 test("a second message goes to the same conversation, and the agent takes it again", async () => {
@@ -159,7 +162,10 @@ test("talk, point and paint: the recording is transcribed, the point set among t
   execFileSync("ffmpeg", ["-loglevel", "error", "-y", "-i", aiff, "-ar", "48000", "-ac", "1", wav]);
   const voiceWork = newWork();
   const voiceServed = await serve({ work: voiceWork, port: 0, agent: "external", dev: false, quiet: true });
-  const voiceOpened = await open(voiceServed.url, { audio: wav });
+  const voiceOpened = await open(voiceServed.url, { audio: wav }).catch(async error => {
+    await voiceServed.close();
+    throw error;
+  });
   try {
     const page = voiceOpened.page;
     await settled(page);
@@ -187,5 +193,68 @@ test("talk, point and paint: the recording is transcribed, the point set among t
   } finally {
     await voiceOpened.close();
     await voiceServed.close();
+  }
+});
+
+test("a button and pointer release wake the mount, its moment replays, and a message remembers it", async () => {
+  const { writeFileSync } = await import("node:fs");
+  const { refreshManifest, manifestAt } = await import("../../src/node/figure.js");
+  const { readJournal } = await import("../../src/node/work.js");
+  const dir = newWork();
+  writeFileSync(join(dir, "figure.ts"), `import type { DrawTools, Msg, Wake, UpdateTools } from "@ianb/dapple";
+export const size = { width: 500, height: 300 };
+export const accepts = { time: "request", keys: ["r"], pointer: ["up"], params: { light: { type: "button", label: "Light" } } } as const;
+export function init() { return { left: 0, lit: false }; }
+type Model = ReturnType<typeof init>;
+export function update(m: Model, msg: Msg<typeof accepts>, u: UpdateTools<typeof accepts>) {
+  if (msg.type === "tick") return { ...m, left: m.left - 1 };
+  if (msg.type === "pointer" && msg.cancelled) return m;
+  u.handled("light");
+  return { left: 8, lit: !m.lit };
+}
+export function summary(m: Model) { return { lit: m.lit }; }
+export function wake(m: Model): Wake { return m.left ? "next" : "never"; }
+export function draw(d: DrawTools<typeof accepts>, m: Model) {
+  return [d.background("#fafafa"), d.circle(250, 150, 40 + m.left, { fill: m.lit ? "gold" : "gray" })];
+}`);
+  refreshManifest(dir);
+  const server = await serve({ work: dir, port: 0, dev: false, agent: "external", quiet: true });
+  const browser = await open(server.url).catch(async error => {
+    await server.close();
+    throw error;
+  });
+  try {
+    const { page } = browser;
+    await settled(page);
+    await page.locator(".figure-controls .dapple-toolbar").waitFor();
+    await page.getByText("up · keys: r", { exact: true }).waitFor();
+    await page.getByText("At rest", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Light", exact: true }).click();
+    await page.locator(".figure-controls output").filter({ hasText: "true" }).waitFor();
+    await page.getByText("At rest", { exact: true }).waitFor();
+    if (SHOTS !== undefined) await page.screenshot({ path: join(SHOTS, "light-live.png") });
+    page.once("dialog", dialog => void dialog.accept("Lit"));
+    await page.getByRole("button", { name: "Keep moment" }).click();
+    // selectOption waits for the option's value, which can come from its text alone.
+    const menu = page.getByLabel("Moment", { exact: true });
+    await menu.selectOption({ value: "Lit" });
+    const moment = manifestAt(dir).moments!.Lit!;
+    assert.ok(moment.at! >= 7);
+    assert.match(readFileSync(join(dir, moment.inputs!), "utf8"), /"button"/);
+    await page.locator('.figure-layer:not(.incoming) img[alt="Snapshot of Lit"]').waitFor();
+    assert.equal(await page.locator(".figure-controls .dapple-toolbar").count(), 0);
+    if (SHOTS !== undefined) await page.screenshot({ path: join(SHOTS, "light-snapshot.png") });
+    await drive(page, [{ clickOn: "[data-segment='0']" }, { type: "Like this" }, { key: "Enter" }]);
+    await page.locator(".chat .message.by-person").waitFor();
+    const latest = readJournal(dir).findLast(e => e.type === "message");
+    assert.equal(latest?.moment, "Lit");
+    await menu.selectOption({ value: "" });
+    await page.locator(".figure-controls .dapple-toolbar").waitFor();
+    // The view re-renders on the next animation frame: wait for use mode before the click.
+    await drive(page, [{ clickOn: tool({ mode: "pan" }) }, { waitFor: ".stage.use .dapple-canvas" }, { click: [250, 150] }]);
+    await page.locator(".figure-controls output").filter({ hasText: "true" }).waitFor();
+  } finally {
+    await browser.close();
+    await server.close();
   }
 });

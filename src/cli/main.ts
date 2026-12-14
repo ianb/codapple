@@ -6,12 +6,12 @@
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import { runStudio, STUDIO_USAGE } from "../node/studio.js";
-import { overlaySketch, shownMarks } from "../node/overlay.js";
+import { overlayFigure, shownMarks } from "../node/overlay.js";
 import { renderSvg, resizeSvg } from "../node/svg.js";
 import { drawingFile, mediumOf, MEDIUMS } from "../shared/work.js";
 import type { Medium } from "../shared/work.js";
-import { createRequire } from "node:module";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { MANIFEST, agentGuide, dappleBin, lastSnapshot, manifestAt, refreshManifest } from "../node/figure.js";
+import { basename, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import type { Action, MessageEntry, SeenView, Thread, Who } from "../shared/journal.js";
@@ -21,7 +21,7 @@ import { KINDS, kindOf } from "../shared/kinds.js";
 import {
   JOURNAL_FILE,
   LOCAL_DIR,
-  SKETCH_FILE,
+  FIGURE_FILE, SVG_INFO, isWork, writeInfo,
   WorkError,
   appendEntry,
   AGENT_PATHS,
@@ -48,9 +48,9 @@ The general chat is the thread "chat": answer it like any other (say --thread ch
 
 the agent's:
   wait [--timeout s]            block until a thread is open; print each open one as a JSON line, then exit
-  read [--json]                 the work: intention, guidance, threads not resolved, recent history
+  read [--json]                 the work, accepts, moments, guidance, open threads and history
   thread <id> [--full]          one thread in full
-  strokes <thread>              the thread's strokes and labels in full, as JSON to copy into the sketch
+  strokes <thread>              the thread's strokes and labels in full, as JSON to copy into the figure
   claim <thread>                open -> working
   say <text> [--thread t]       a message (in a thread, or a new one of the agent's own)
   show <png> [--thread t] [--caption c]   a picture in a thread (copied into assets/)
@@ -59,10 +59,11 @@ the agent's:
   release <thread>              working -> open: you are stopping without finishing it
   decline <thread> <text>       say why, then -> declined
   progress <text> [--thread t]  what you are doing now (shown live)
-  resize <W>x<H>                 change the drawing's size: work.json and the sketch's WORK line, checked and
+  resize <W>x<H>                 change the logical size and source, checked and
                                 committed together
-  render [--thread t] [--view "x y scale" [--size WxH]] [--out dir]
-                                render the sketch with dapple; prints the frame's path. --thread draws that
+  render [--moment name | [--inputs file.json] [--ticks N]]
+         [--thread t] [--view "x y scale" [--size WxH]] [--out dir]
+                                render the preview and print the final snapshot path. --thread draws that
                                 thread's marks (strokes too) over it, numbered as the person sees them.
                                 --view renders a drawing that draws views (a text param "view") as seen
                                 from work point x,y at the top left, scale screen px per work unit, in a
@@ -70,13 +71,13 @@ the agent's:
 
 the person's (the page does these):
   init <dir> --medium dapple|svg [--kind map|picture] [--title t] [--intention text] [--size WxH]
-                                --medium: a dapple sketch (it can move, take input, draw closer views) or one
-                                static SVG; chosen once, for good
+                                --medium: dapple for a still or interactive figure, svg for a standalone SVG file
   tell <text> [--thread chat]   a new thread (or into the general chat)
   reply <thread> <text>         answers a question, or reopens a done one
   accept <thread>               done -> resolved
   close <thread>                resolve it from any state (sent by mistake, no longer wanted)
 
+  migrate <work> [--write]      check a conversion on a copy. Only --write changes the work
   log                           every thread, in short
   serve [work] [--port n] [--agent external|mock|claude|codex]   run the page (src/server)
   serve <studio> [--studio]     a studio (a folder with studio.json): one repository, a drawing per
@@ -118,7 +119,7 @@ export function commitSubject(text: string): string {
 
 function threadLine(t: Thread): string {
   const last = t.messages.at(-1);
-  return JSON.stringify({ thread: t.id, state: t.state, title: t.title, ...(last ? { last: { by: authorLine(last), text: formatMessage(last), ...(last.speech !== undefined && last.speech.stt !== "live" ? { heardLive: last.speech.live } : {}), ...(last.by === "person" && last.view !== undefined ? { seenAt: describeView(last.view), renderSeen: `codapple render ${viewFlags(last.view)}` } : {}) } } : {}) });
+  return JSON.stringify({ thread: t.id, state: t.state, title: t.title, ...(last ? { last: { by: authorLine(last), text: formatMessage(last), ...(last.moment && { moment: last.moment }), ...(last.speech !== undefined && last.speech.stt !== "live" ? { heardLive: last.speech.live } : {}), ...(last.by === "person" && last.view !== undefined ? { seenAt: describeView(last.view), renderSeen: `codapple render ${viewFlags(last.view)}` } : {}) } } : {}) });
 }
 
 /** For a spoken message: the browser's live transcript, a second hearing of the same words (where it differs, one of them misheard). */
@@ -137,7 +138,7 @@ function printThread(t: Thread, full: boolean): void {
   console.log(`\n${t.id} [${t.state}] ${t.title}`);
   const numbers = markNumbers(t.messages);
   const events = [
-    ...t.messages.map((m) => ({ at: m.at, line: `  ${authorLine(m)}: ${formatMessage(m, { full, numbers })}${heardLive(m)}${seenAt(m)}` })),
+    ...t.messages.map((m) => ({ at: m.at, line: `  ${authorLine(m)}: ${formatMessage(m, { full, numbers })}${heardLive(m)}${seenAt(m)}${m.moment ? " (moment " + JSON.stringify(m.moment) + ")" : ""}` })),
     ...t.states.map((s) => ({ at: s.at, line: `  - ${s.by} ${s.action} -> ${s.to}${s.note ? `: ${s.note}` : ""}${s.commit ? ` @${s.commit.slice(0, 7)}` : ""}` })),
   ].sort((a, b) => a.at.localeCompare(b.at));
   for (const e of events) console.log(e.line);
@@ -175,7 +176,7 @@ async function wait(dir: string, timeoutS: number | undefined): Promise<void> {
 
 /**
  * A thread's strokes and labels in full, numbered as the person sees them:
- * what the agent copies into its sketch's data. Erasing strokes say "none of
+ * what the agent copies into its figure's data. Erasing strokes say "none of
  * this layer here".
  */
 export function strokesOf(t: Thread): unknown[] {
@@ -193,8 +194,9 @@ export function strokesOf(t: Thread): unknown[] {
 function read(dir: string, json: boolean): void {
   const info = readInfo(dir);
   const all = [...readThreads(dir).values()];
+  const manifest = mediumOf(info) === "svg" ? undefined : manifestAt(dir);
   if (json) {
-    console.log(JSON.stringify({ dir, info, threads: all.filter((t) => t.state !== "resolved"), history: history(dir, 20) }, null, 2));
+    console.log(JSON.stringify({ dir, info, manifest, threads: all.filter((t) => t.state !== "resolved"), history: history(dir, 20) }, null, 2));
     return;
   }
   const kind = kindOf(info.kind);
@@ -203,9 +205,14 @@ function read(dir: string, json: boolean): void {
   console.log(`intention: ${info.intention || "(none given)"}`);
   console.log(`\nguidance: ${kind.guidance}`);
   console.log(`\npaint layers (${kind.base.label} under everything): ${kind.layers.map((l) => l.id).join(", ")}. Strokes come in messages; codapple strokes <thread> prints them in full.`);
-  if (mediumOf(readInfo(dir)) === "svg") console.log(`\nfiles: ${drawingFile("svg")} is yours to write (one static SVG, shown as an image): draw the strokes and labels you keep into it.`);
-  else console.log(`\nfiles: ${SKETCH_FILE} is yours to write (a dapple TEA sketch): copy the strokes and labels you keep into its data.`);
-  console.log(`dapple's docs (how to draw): ${dappleDocs()} (read start.md whole first; its index names the topic files)`);
+  if (!manifest) console.log("\nEdit drawing.svg directly (one static SVG, shown as an image).");
+  else {
+    console.log("\nEdit figure.ts and the authored fields of dapple.json. Keep hosts.codapple intact.");
+    console.log("accepts:", JSON.stringify(manifest.accepts), "summary:", manifest.summary);
+    console.log("moments:", JSON.stringify(manifest.moments ?? {}), "preview:", manifest.preview ?? "(none)", "renderers:", JSON.stringify(manifest.renderers ?? {}));
+    console.log(agentGuide());
+    console.log("Use codapple render --moment NAME or --inputs FILE [--ticks N]. Render refreshes dapple.json.");
+  }
   console.log(`render it: codapple render, then look at the PNG it prints; codapple render --thread <t> shows a thread's marks and strokes over it.`);
   const live = all.filter((t) => t.state !== "resolved");
   console.log(`\nthreads not resolved: ${live.length}`);
@@ -214,16 +221,16 @@ function read(dir: string, json: boolean): void {
   for (const c of history(dir, 8)) console.log(`  ${c.sha.slice(0, 7)} ${c.subject}`);
 }
 
-const require = createRequire(import.meta.url);
 
-/** Folders inside a work that hold a work.json of their own (not under .codapple), relative to it. */
+
+/** Folders inside a work that hold a work of their own (not under .codapple), relative to it. */
 export function nestedWorks(dir: string): string[] {
   const found: string[] = [];
   const walk = (at: string): void => {
     for (const e of readdirSync(join(dir, at), { withFileTypes: true })) {
       if (!e.isDirectory() || e.name === LOCAL_DIR || e.name === ".git" || e.name === "node_modules") continue;
       const sub = at === "" ? e.name : `${at}/${e.name}`;
-      if (existsSync(join(dir, sub, "work.json"))) found.push(sub);
+      if (isWork(join(dir, sub))) found.push(sub);
       else walk(sub);
     }
   };
@@ -233,7 +240,7 @@ export function nestedWorks(dir: string): string[] {
 
 /** The medium a new drawing is made as: it must be named, since it cannot change later. */
 export function needMedium(medium: string | undefined): Medium {
-  if (medium === undefined) throw new UsageError(`a new drawing needs --medium: ${MEDIUMS.join(" or ")} (a dapple sketch can move, take input and draw closer views; an SVG is one static picture); it cannot change later`);
+  if (medium === undefined) throw new UsageError(`a new drawing needs --medium: ${MEDIUMS.join(" or ")} (a dapple figure can move, take input and draw closer views; an SVG is one static picture); it cannot change later`);
   if (!(MEDIUMS as readonly string[]).includes(medium)) throw new UsageError(`--medium is ${MEDIUMS.join(" or ")}, not "${medium}"`);
   return medium as Medium;
 }
@@ -241,22 +248,6 @@ export function needMedium(medium: string | undefined): Medium {
 /** This CLI's launcher, for child processes (SVG renders run headless Chrome in one). */
 const CODAPPLE_BIN = fileURLToPath(new URL("../../bin/codapple.js", import.meta.url));
 
-/** dapple's docs folder. */
-export function dappleDocs(): string {
-  return join(dirname(require.resolve("@ianb/dapple")), "..", "..", "docs");
-}
-
-/** The dapple launcher codapple depends on. */
-export function dappleBin(): string {
-  // The package's root export is src/exports/core.ts; the launcher is bin/dapple.js beside src/.
-  return join(dirname(require.resolve("@ianb/dapple")), "..", "..", "bin", "dapple.js");
-}
-
-/**
- * Render the work's sketch with dapple; returns the last frame's path. With a
- * thread, its marks (strokes and labels too) are drawn over the render,
- * numbered as the page shows them.
- */
 /** The window `render --view` draws at when no --size is given. */
 const VIEW_SIZE = { width: 1200, height: 800 };
 
@@ -276,33 +267,54 @@ export function parseView(text: string, size: string | undefined): SeenView {
   return { x: x!, y: y!, scale: scale!, width, height };
 }
 
-export function render(dir: string, opts: { out?: string; thread?: Thread; view?: SeenView } = {}): { frame: string; transcript: string; ok: boolean; output: string } {
+export function render(dir: string, opts: { out?: string; thread?: Thread; view?: SeenView; moment?: string; ticks?: string; inputs?: string; verify?: boolean } = {}): { snapshot: string; transcript: string; ok: boolean; output: string } {
   const info = readInfo(dir);
   if (mediumOf(info) === "svg") {
+    if (opts.moment || opts.inputs || opts.ticks) throw new UsageError("a standalone SVG has no moments, inputs or ticks");
     // A static SVG: rasterized in Chrome, the view and marks placed by codapple itself.
     const outDir = resolve(opts.out ?? join(localDir(dir, "render"), opts.view !== undefined ? "view" : opts.thread !== undefined ? "marked" : "latest"));
-    rmSync(outDir, { recursive: true, force: true });
     mkdirSync(outDir, { recursive: true });
-    // Named as dapple names its frame, so the studio finds it for a thumbnail.
-    const frame = join(outDir, "frame-0000.png");
-    const r = renderSvg({ file: join(dir, drawingFile("svg")), out: frame, work: { width: info.width, height: info.height }, kind: kindOf(info.kind), bin: CODAPPLE_BIN, ...(opts.view === undefined ? {} : { view: opts.view }), ...(opts.thread === undefined ? {} : { marks: shownMarks(opts.thread) }) });
-    return { frame: r.ok ? frame : "", transcript: "", ok: r.ok, output: r.output };
+    // Named as dapple names its snapshot, so the studio finds it for a thumbnail.
+    const snapshot = join(outDir, "input-0000.png");
+    const r = renderSvg({ file: join(dir, drawingFile("svg")), out: snapshot, work: { width: info.width, height: info.height }, kind: kindOf(info.kind), bin: CODAPPLE_BIN, ...(opts.view === undefined ? {} : { view: opts.view }), ...(opts.thread === undefined ? {} : { marks: shownMarks(opts.thread) }) });
+    return { snapshot: r.ok ? snapshot : "", transcript: "", ok: r.ok, output: r.output };
   }
-  const overlay = opts.thread !== undefined || opts.view !== undefined;
-  const dapple = (entry: string, outDir: string, typecheck: boolean): { frame: string; transcript: string; ok: boolean; output: string } => {
-    const run = spawnSync(process.execPath, [dappleBin(), "run", entry, "--out", outDir, "--frames", "1", ...(typecheck ? [] : ["--no-typecheck"])], { encoding: "utf8" });
-    const frames = existsSync(outDir) ? readdirSync(outDir).filter((f) => f.endsWith(".png")).sort() : [];
-    return { frame: frames.length > 0 ? join(outDir, frames.at(-1)!) : "", transcript: join(outDir, "transcript.md"), ok: run.status === 0, output: `${run.stdout}${run.stderr}`.trim() };
-  };
-  // The sketch itself first, type-checked: a broken sketch fails here, marks or not.
-  const plain = dapple(join(dir, SKETCH_FILE), resolve(overlay ? join(localDir(dir, "render"), "latest") : (opts.out ?? join(localDir(dir, "render"), "latest"))), true);
-  if (!overlay || !plain.ok) return plain;
-  // The overlay: a temporary wrapper sketch, private to this render, importing the work's sketch.
-  const tmp = localDir(dir, "overlay", newId("o"));
-  const entry = join(tmp, "overlay-tea.ts");
-  writeFileSync(entry, overlaySketch({ marks: opts.thread === undefined ? [] : shownMarks(opts.thread), kind: kindOf(readInfo(dir).kind), ...(opts.view === undefined ? {} : { view: opts.view }) }));
   try {
-    return dapple(entry, resolve(opts.out ?? join(localDir(dir, "render"), opts.view !== undefined ? "view" : "marked")), false);
+    refreshManifest(dir);
+    if (opts.verify) refreshManifest(dir, true);
+  } catch (error) {
+    throw new UsageError(`cannot refresh or verify the figure manifest: ${String(error)}`);
+  }
+  const manifest = manifestAt(dir);
+  if (opts.view && manifest.accepts?.params?.view?.type !== "text") throw new UsageError("this figure does not draw views (no text setting accepts.params.view)");
+  const scripted = opts.inputs !== undefined || opts.ticks !== undefined;
+  if (opts.moment !== undefined && scripted) throw new UsageError("--moment replaces --inputs and --ticks");
+  const moment = opts.moment ?? (scripted ? undefined : manifest.preview);
+  const flags = [
+    ...(moment === undefined ? [] : ["--moment", moment]),
+    ...(opts.inputs === undefined ? [] : ["--inputs", resolve(opts.inputs)]),
+    ...(opts.ticks === undefined ? [] : ["--ticks", opts.ticks]),
+  ];
+  const run = (folder: string, out: string) => {
+    const r = spawnSync(process.execPath, [dappleBin, "run", folder, "--out", out, ...flags], { encoding: "utf8" });
+    const snapshot = r.status === 0 ? lastSnapshot(out) : null;
+    return { snapshot: snapshot ?? "", transcript: join(out, "transcript.md"), ok: snapshot !== null, output: r.error?.message ?? (r.stdout + r.stderr).trim() };
+  };
+  const overlay = opts.thread !== undefined || opts.view !== undefined;
+  const latest = join(localDir(dir, "render"), "latest");
+  const plain = run(dir, resolve(overlay ? latest : opts.out ?? latest));
+  if (!overlay || !plain.ok) return plain;
+  // Keep sibling imports (including images) and all optional exports intact.
+  const tmp = localDir(dir, "overlay", newId("o"));
+  try {
+    for (const f of readdirSync(dir, { withFileTypes: true })) {
+      if (f.isFile() && /\.(ts|json|png|jpe?g|webp)$/i.test(f.name)) {
+        copyFileSync(join(dir, f.name), join(tmp, f.name === FIGURE_FILE ? "codapple-base-tea.ts" : f.name));
+      }
+    }
+    writeFileSync(join(tmp, FIGURE_FILE), overlayFigure({ marks: opts.thread ? shownMarks(opts.thread) : [], kind: kindOf(info.kind), ...(opts.view && { view: opts.view }) }));
+    refreshManifest(tmp);
+    return run(tmp, resolve(opts.out ?? join(localDir(dir, "render"), opts.view ? "view" : "marked")));
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -378,12 +390,23 @@ export async function main(argv: string[]): Promise<void> {
       view: { type: "string" },
       medium: { type: "string" },
       json: { type: "boolean" },
+      write: { type: "boolean" },
+      inputs: { type: "string" },
+      ticks: { type: "string" },
+      moment: { type: "string" },
       full: { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
   });
   if (command === undefined || command === "help" || v.help === true) {
     console.log(USAGE);
+    return;
+  }
+  if (command === "migrate") {
+    const { migrate } = await import("../node/migrate.js");
+    const result = await migrate(resolve(need(args, 1, "a work directory")[0]!), v.write === true);
+    console.log(result.report);
+    if (!result.ok) process.exitCode = 1;
     return;
   }
   if (command === "init") {
@@ -398,6 +421,7 @@ export async function main(argv: string[]): Promise<void> {
     return;
   }
   const dir = findWork(process.cwd());
+  if (!existsSync(join(dir, MANIFEST)) && mediumOf(readInfo(dir)) === "dapple") throw new UsageError("old work: run codapple migrate . to review the conversion");
   if (v.thread !== undefined && v.thread !== CHAT_THREAD) findThread(dir, v.thread);
   switch (command) {
     case "wait":
@@ -437,16 +461,16 @@ export async function main(argv: string[]): Promise<void> {
       const subject = commitSubject(said);
       // A drawing inside this one would never be listed or served: refuse, and say how to make one.
       const nested = nestedWorks(dir);
-      if (nested.length > 0) throw new UsageError(`${nested.join(", ")} ${nested.length === 1 ? "is a drawing" : "are drawings"} inside this one (a work.json), so ${t.id} is not done yet: drawings do not go inside drawings, and the studio never shows one there. Remove it, and make a new drawing with codapple studio new "Title" --medium dapple|svg --path <folder>/<name>, beside this one.`);
+      if (nested.length > 0) throw new UsageError(`${nested.join(", ")} ${nested.length === 1 ? "is a drawing" : "are drawings"} inside this one, so ${t.id} is not done yet: drawings do not go inside drawings, and the studio never shows one there. Remove it, and make a new drawing with codapple studio new "Title" --medium dapple|svg --path <folder>/<name>, beside this one.`);
       // A drawing that does not build is not done.
-      const check = render(dir);
+      const check = render(dir, { verify: true });
       if (!check.ok) throw new UsageError(`the drawing does not render, so ${t.id} is not done yet:\n${check.output.split("\n").slice(-15).join("\n")}`);
-      const commit = commitPaths(dir, `${subject}\n\n${subject === said.trim() ? "" : `${said}\n\n`}Thread ${t.id}: ${t.title}`, AGENT_PATHS);
+      const commit = commitPaths(dir, `${subject}\n\n${subject === said.trim() ? "" : `${said}\n\n`}Thread ${t.id}: ${t.title}`, mediumOf(readInfo(dir)) === "svg" ? AGENT_PATHS : ["."]);
       appendEntry(dir, { type: "message", id: newId("m"), thread: t.id, by: "agent", ...parseMarkup(said, () => newId("k")) }, { commit });
       return act(dir, thread!, "done", "agent", "", commit);
     }
     case "resize": {
-      // The drawing's size is the person's file (work.json) and the sketch's WORK line: both change together, in one commit.
+      // The source and the generated size move together.
       const [size] = need(args, 1, "a size, WxH");
       const m = /^(\d+)x(\d+)$/.exec(size!);
       const w = Number(m?.[1]);
@@ -454,22 +478,30 @@ export async function main(argv: string[]): Promise<void> {
       if (m === null || w < 100 || h < 100 || w > 8000 || h > 8000) throw new UsageError(`resize takes WxH, each 100 to 8000, got "${size}"`);
       const info = readInfo(dir);
       const svg = mediumOf(info) === "svg";
-      const sketchFile = join(dir, drawingFile(mediumOf(info)));
-      const sketchBefore = readFileSync(sketchFile, "utf8");
+      const figureFile = join(dir, drawingFile(mediumOf(info)));
+      const figureBefore = readFileSync(figureFile, "utf8");
       const workRe = /^const WORK = \{[^}\n]*\};$/m;
-      const infoBefore = readFileSync(join(dir, "work.json"), "utf8");
-      writeFileSync(join(dir, "work.json"), `${JSON.stringify({ ...info, width: w, height: h }, null, 2)}\n`);
-      // An SVG's root carries its size (width, height, viewBox); a sketch's, its WORK line.
-      if (svg) writeFileSync(sketchFile, resizeSvg(sketchBefore, w, h));
-      else if (workRe.test(sketchBefore)) writeFileSync(sketchFile, sketchBefore.replace(workRe, `const WORK = { width: ${w}, height: ${h} };`));
-      const check = render(dir);
-      if (!check.ok) {
-        writeFileSync(join(dir, "work.json"), infoBefore);
-        writeFileSync(sketchFile, sketchBefore);
-        throw new UsageError(`the drawing does not render at ${w}x${h}, so nothing changed:\n${check.output.split("\n").slice(-15).join("\n")}`);
+      const metadata = join(dir, svg ? SVG_INFO : MANIFEST);
+      const infoBefore = readFileSync(metadata, "utf8");
+      try {
+        if (svg) {
+          writeFileSync(figureFile, resizeSvg(figureBefore, w, h));
+          writeInfo(dir, { ...info, width: w, height: h });
+        } else {
+          if (!workRe.test(figureBefore)) throw new UsageError("resize needs a const WORK = { width, height }; line supplying size");
+          writeFileSync(figureFile, figureBefore.replace(workRe, `const WORK = { width: ${w}, height: ${h} };`));
+        }
+        const check = render(dir, { verify: true });
+        if (!check.ok) throw new Error(check.output);
+        const after = readInfo(dir);
+        if (after.width !== w || after.height !== h) throw new Error("size does not follow WORK");
+      } catch (error) {
+        writeFileSync(metadata, infoBefore);
+        writeFileSync(figureFile, figureBefore);
+        throw new UsageError(`could not resize to ${w}x${h}, so nothing changed: ${String(error)}`);
       }
-      const commit = commitPaths(dir, `resize to ${w}×${h} (was ${info.width}×${info.height})`, [".", "work.json"]);
-      console.log(`${w}x${h}${svg || workRe.test(sketchBefore) ? "" : " (the sketch has no `const WORK = {…};` line: make it draw at the new size)"}; commit ${commit?.slice(0, 7)}`);
+      const commit = commitPaths(dir, `resize to ${w}×${h} (was ${info.width}×${info.height})`);
+      console.log(`${w}x${h}; commit ${commit?.slice(0, 7)}`);
       return;
     }
     case "say": {
@@ -500,12 +532,12 @@ export async function main(argv: string[]): Promise<void> {
       return;
     case "render": {
       const view = v.view === undefined ? undefined : parseView(v.view, v.size);
-      const r = render(dir, { ...(v.out === undefined ? {} : { out: v.out }), ...(v.thread === undefined ? {} : { thread: findThread(dir, v.thread) }), ...(view === undefined ? {} : { view }) });
+      const r = render(dir, { ...(v.moment !== undefined && { moment: v.moment }), ...(v.inputs !== undefined && { inputs: v.inputs }), ...(v.ticks !== undefined && { ticks: v.ticks }), ...(v.out === undefined ? {} : { out: v.out }), ...(v.thread === undefined ? {} : { thread: findThread(dir, v.thread) }), ...(view === undefined ? {} : { view }) });
       if (!r.ok) {
         console.error(r.output);
         process.exitCode = 1;
       }
-      console.log(r.frame === "" ? "no frame rendered" : r.frame);
+      console.log(r.snapshot === "" ? "no snapshot rendered" : r.snapshot);
       if (r.transcript !== "") console.log(`transcript: ${r.transcript}`);
       return;
     }

@@ -1,0 +1,100 @@
+// These real CLI runs need Dawn or a loopback server.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { StateEntry, MessageEntry } from "../../src/shared/journal.js";
+import { readJournal, history, initStudio, initWork, readInfo } from "../../src/node/work.js";
+import { serveStudio } from "../../src/server/main.js";
+
+const studio = (): string => initStudio(mkdtempSync(join(tmpdir(), "studio-")), "Mine");
+const bin = new URL("../../bin/codapple.js", import.meta.url).pathname;
+const make = () => initWork(mkdtempSync(join(tmpdir(), "codapple-cli-")), { kind: "map", title: "Test", intention: "", width: 400, height: 300 });
+
+test("done verifies the figure and its manifest, commits and accepts", () => {
+  const work = make();
+  const run = (args: string[]) => execFileSync(process.execPath, [bin, ...args], { cwd: work, encoding: "utf8" });
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: work, encoding: "utf8" }).trim();
+  const journal = () => readJournal(work);
+  const thread = run(["tell", "the coast"]).trim();
+  run(["claim", thread]);
+  execFileSync("sh", ["-c", "echo '// edit' >> figure.ts"], { cwd: work });
+  const before = git("rev-parse", "HEAD");
+  assert.equal(run(["done", thread, "drew the coast"]).trim(), `${thread}: done`);
+  const head = git("rev-parse", "HEAD");
+  assert.notEqual(head, before);
+  assert.match(git("log", "-1", "--format=%B"), /^drew the coast\n\nThread /);
+  const done = journal().filter((e): e is StateEntry => e.type === "state" && e.action === "done");
+  assert.equal(done.length, 1);
+  assert.equal(done[0]!.commit, head);
+  // What was done is an agent message in the thread, with the done commit.
+  const said = journal().filter((e): e is MessageEntry => e.type === "message" && e.by === "agent").at(-1)!;
+  assert.deepEqual(said.parts, [{ text: "drew the coast" }]);
+  assert.equal(said.commit, head);
+
+  assert.equal(run(["accept", thread]).trim(), `${thread}: resolved`);
+});
+
+const VIEW_FIGURE = `import type { DrawTools, AcceptsDecl, ParamValues } from "@ianb/dapple";
+const WORK = { width: 400, height: 300 };
+export const size = WORK;
+export const accepts = { params: { view: { type: "text", default: "", panel: false } } } as const satisfies AcceptsDecl;
+export function draw(d: DrawTools<typeof accepts>, _m: undefined, p: ParamValues<typeof accepts.params>) {
+  const [x, y, scale] = p.view === "" ? [0, 0, 1] : (p.view.split(" ").map(Number) as [number, number, number]);
+  return d.group({ translate: [-x * scale, -y * scale], scale }, [d.rect(0, 0, 400, 300, { fill: "#cfe8ff" }), d.rect(100, 100, 100, 100, { fill: "#e03131" })]);
+}
+`;
+
+test("render --view uses the requested window", () => {
+  const work = make();
+  const run = (args: string[]) => execFileSync(process.execPath, [bin, ...args], { cwd: work, encoding: "utf8" });
+  const original = readFileSync(join(work, "figure.ts"), "utf8");
+  writeFileSync(join(work, "figure.ts"), VIEW_FIGURE);
+  try {
+    const snapshot = run(["render", "--view", "80 80 3", "--size", "300x200"]).trim().split("\n")[0]!;
+    const png = readFileSync(snapshot);
+    // The PNG's own size, from its header: the window, not the work.
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [300, 200]);
+  } finally {
+    writeFileSync(join(work, "figure.ts"), original);
+  }
+});
+
+test("resize: the size and the figure's WORK line change together, in one commit", () => {
+  const dir = initWork(mkdtempSync(join(tmpdir(), "resize-")), { kind: "map", title: "R", intention: "", width: 1200, height: 860 });
+  const cli = (args: string[]): string => execFileSync(process.execPath, [join(import.meta.dirname, "../..", "bin", "codapple.js"), ...args], { cwd: dir, encoding: "utf8" });
+  assert.throws(() => cli(["resize", "12x9000"]), /100 to 8000/);
+  assert.match(cli(["resize", "1600x900"]), /^1600x900; commit/);
+  assert.equal(readInfo(dir).width, 1600);
+  assert.equal(readInfo(dir).height, 900);
+  assert.match(readFileSync(join(dir, "figure.ts"), "utf8"), /^const WORK = \{ width: 1600, height: 900 \};$/m);
+  assert.equal(history(dir)[0]!.subject, "resize to 1600×900 (was 1200×860)");
+  assert.equal(execFileSync("git", ["status", "--porcelain"], { cwd: dir, encoding: "utf8" }), "");
+});
+
+test("the studio's server: state, the person's message, commands, and a drawing's own routes", async () => {
+  const s = studio();
+  const served = await serveStudio({ studio: s, port: 0, agent: "external", dev: false, quiet: true });
+  try {
+    const run = async (args: string[]): Promise<{ out?: string; error?: string }> =>
+      (await (await fetch(`${served.url}api/studio/run`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ args }) })).json()) as { out?: string; error?: string };
+    assert.match((await run(["new", "Harbor", "--medium", "svg", "--path", "maps/harbor"])).out ?? "", /made maps\/harbor/);
+    assert.match((await run(["rm", "nope"])).error ?? "", /no drawing at nope/);
+    const work = (await (await fetch(`${served.url}d/maps/harbor/api/work`)).json()) as { info: { title: string }; studio: string };
+    assert.equal(work.info.title, "Harbor");
+    assert.equal(work.studio, "Mine");
+    assert.equal((await fetch(`${served.url}d/maps/harbor`, { redirect: "manual" })).headers.get("location"), "/d/maps/harbor/");
+    assert.equal((await fetch(`${served.url}d/nope/api/work`)).status, 404);
+    // Moving an open drawing closes it first; it opens again at its new path.
+    assert.match((await run(["mv", "maps/harbor", "harbor"])).out ?? "", /moved/);
+    assert.equal((await fetch(`${served.url}d/harbor/api/work`)).status, 200);
+    await fetch(`${served.url}api/studio/message`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "start a map" }) });
+    const journal = readFileSync(join(s, "journal.jsonl"), "utf8");
+    assert.match(journal, /start a map/);
+    assert.match(await (await fetch(`${served.url}template/map`)).text(), /const WORK =/);
+  } finally {
+    await served.close();
+  }
+});

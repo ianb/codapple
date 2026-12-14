@@ -1,0 +1,31 @@
+{
+  "title": "Picture",
+  "description": "Picture",
+  "moments": {
+    "start": {
+      "at": 0
+    }
+  },
+  "preview": "start",
+  "renderers": {
+    "checked": []
+  },
+  "hosts": {
+    "codapple": {
+      "kind": "picture",
+      "intention": ""
+    }
+  },
+  "inputVersion": 1,
+  "accepts": {
+    "time": "none"
+  },
+  "size": {
+    "width": 1000,
+    "height": 750
+  },
+  "images": [],
+  "sound": false,
+  "summary": false,
+  "digest": "44f359bd5f518442d7e00a557092e1d7f9ad8c9542c390b42b0493b6157861e5"
+}

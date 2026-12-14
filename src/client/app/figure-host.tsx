@@ -1,5 +1,5 @@
-// The agent's drawing, live: the work's sketch, bundled by the server, run
-// by dapple's browser runtime. When the sketch's good build changes
+// The agent's drawing, live: the work's figure, bundled by the server, run
+// by dapple's browser runtime. When the figure's good build changes
 // (`version`, a hash of the bundle), the new one mounts hidden in a layer of
 // its own while the old one stays up, greyed; once the new one has drawn, it
 // is swapped in and the old one is disposed. A new build that fails leaves the
@@ -16,7 +16,8 @@
 // drawing (medium "svg") is an image of the work, zoomed like a picture.
 import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { mountSketch } from "@ianb/dapple/browser";
+import type { FigureState, Recording } from "../../shared/protocol.js";
+import { mountFigure, type MountHandle, type SceneFigure, type FigureAttachment, type MountFigureOptions } from "@ianb/dapple/browser";
 import type { Msg, View } from "./model.js";
 import { viewParam } from "../../shared/journal.js";
 import type { SeenView } from "../../shared/journal.js";
@@ -25,7 +26,7 @@ import type { Medium } from "../../shared/work.js";
 
 /** `aware`: it draws the view, mounted at `size` (the stage's "WxH"); `wants`: its module declares `view`, so it should, once the stage has a size. */
 /** One dapple figure, in an element of its own. */
-type Fig = { el: HTMLDivElement; mounted: ReturnType<typeof mountSketch> | null };
+type Fig = { el: HTMLDivElement; mounted: MountHandle | null };
 
 /**
  * One build of the drawing. A picture is one figure at the work's size. A
@@ -38,6 +39,7 @@ type Fig = { el: HTMLDivElement; mounted: ReturnType<typeof mountSketch> | null 
  */
 type Layer = {
   el: HTMLDivElement;
+  scene?: SceneFigure;
   under: Fig | null;
   over: Fig | null;
   aware: boolean;
@@ -60,9 +62,9 @@ const disposeLayer = (l: Layer): void => {
 const painted = (): Promise<void> => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
 const frame = (): Promise<void> => new Promise((done) => requestAnimationFrame(() => done()));
 
-/** Whether a sketch module draws the view itself: it declares a text param `view`. */
+/** Whether a figure module draws the view itself: it declares a text param `view`. */
 export function drawsView(module: unknown): boolean {
-  const params = (module as { params?: Record<string, { type?: string } | undefined> } | null)?.params;
+  const params = (module as { accepts?: MountHandle["accepts"] } | null)?.accepts?.params;
   return params?.["view"]?.type === "text";
 }
 
@@ -71,8 +73,15 @@ const RESIZE_SETTLE_MS = 250;
 /** How long the view must hold still before a view-drawing figure is asked to draw it. */
 const VIEW_SETTLE_MS = 180;
 
-export function SketchHost({ version, medium, width, height, view, stage, d }: { version: string; medium: Medium; width: number; height: number; view: View; stage: { width: number; height: number } | null; d: (msg: Msg) => void }): JSX.Element {
+export function FigureHost({ figure, moment, history, medium, width, height, view, stage, d }: { figure: FigureState; moment: string | null; history: boolean; medium: Medium; width: number; height: number; view: View; stage: { width: number; height: number } | null; d: (msg: Msg) => void }): JSX.Element {
+  const { version, manifest } = figure;
   const ref = useRef<HTMLDivElement>(null);
+  const dock = useRef<HTMLDivElement>(null);
+  const [status, setStatus] = useState("");
+  const [summary, setSummary] = useState("");
+  const [notice, setNotice] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(false);
   // The drawing on show, and the one being mounted to replace it.
   const shown = useRef<Layer | null>(null);
   const incoming = useRef<Layer | null>(null);
@@ -143,21 +152,29 @@ export function SketchHost({ version, medium, width, height, view, stage, d }: {
     // A newer build replaces one still mounting.
     if (incoming.current !== null) disposeLayer(incoming.current);
     const layer: Layer = { el: document.createElement("div"), under: null, over: null, aware: false, wants: false, size: "", drawn: null, timer: undefined, asked: 0 };
-    layer.el.className = "sketch-layer incoming";
+    layer.el.className = "figure-layer incoming";
     host.append(layer.el);
     incoming.current = layer;
     shown.current?.el.classList.add("stale");
     let settled = false;
+    setLoading(true);
+    const reportWake = () => {
+      if (shown.current !== layer) return;
+      const handle = layer.over?.mounted;
+      if (!handle || handle.accepts?.time === "none") return setStatus("");
+      setStatus(handle.atRest ? "At rest" : handle.asleepUntil !== undefined ? "Asleep until tick " + handle.asleepUntil : "");
+    };
     const live = (): boolean => incoming.current === layer;
     const failed = (error: unknown): void => {
-      if (settled) return;
+      if (!live() && shown.current !== layer) return;
+      setLoading(false);
       settled = true;
       if (live()) {
         disposeLayer(layer);
         incoming.current = null;
         shown.current?.el.classList.remove("stale");
       }
-      d({ type: "sketchRun", version, ok: false, error: error instanceof Error ? error.message : String(error) });
+      d({ type: "figureRun", version, ok: false, error: error instanceof Error ? error.message : String(error) });
     };
     const swap = (): void => {
       if (settled || !live()) return;
@@ -167,44 +184,63 @@ export function SketchHost({ version, medium, width, height, view, stage, d }: {
       shown.current = layer;
       incoming.current = null;
       if (old !== null) disposeLayer(old);
-      d({ type: "sketchRun", version, ok: true });
+      setLoading(false);
+      setSummary("");
+      // Dapple builds its transport and panel beside the stage. Keep them
+      // at screen scale, outside the transformed and clipped sheet.
+      dock.current?.replaceChildren(...layer.el.querySelectorAll(".figure-fig:last-child .dapple-figure > :not(.dapple-stage)"));
+      reportWake();
+      d({ type: "figureRun", version, ok: true, ...(moment && { moment }) });
       // The stage may have changed size, or the view moved, while it mounted.
       if (layer.wants && layer.size !== latest.current.stageKey) setRemount((n) => n + 1);
       else place(layer);
     };
     const fig = (): Fig => {
       const el = document.createElement("div");
-      el.className = "sketch-fig";
+      el.className = "figure-fig";
       layer.el.append(el);
       return { el, mounted: null };
     };
-    if (medium === "svg") {
+    if (medium === "svg" || moment !== null) {
       // A static SVG: an image of the work, zoomed like a picture. Nothing in it runs.
       layer.over = fig();
       const img = document.createElement("img");
-      img.className = "sketch-svg";
-      img.alt = "";
+      img.className = "figure-svg";
+      img.alt = moment === null ? "" : "Snapshot of " + moment;
       img.draggable = false;
       layer.over.el.append(img);
       place(layer);
-      img.src = `${at("/drawing.svg")}?v=${version}`;
-      img
-        .decode()
-        .then(() => void painted().then(swap))
-        .catch(() => failed(new Error("the SVG could not be shown as an image")));
+      img.src = moment === null ? `${at("/drawing.svg")}?v=${version}` : `${at("/moment.png")}?v=${version}&name=${encodeURIComponent(moment)}`;
+      img.decode().then(() => painted()).then(swap).catch(() => failed(new Error(moment === null
+        ? "The SVG could not be shown as an image" : "Could not replay " + moment + ". Check codapple render --moment " + JSON.stringify(moment))));
       return;
     }
-    import(/* @vite-ignore */ `${at("/sketch.js")}?v=${version}`)
+    import(/* @vite-ignore */ `${at("/figure.js")}?v=${version}`)
       .then((module: unknown) => {
         if (!live()) return;
         const s = latest.current.seen;
+        const options: MountFigureOptions = {
+          module, ...(manifest && { manifest }), onError: failed,
+          transport: true, onWakeChange: () => queueMicrotask(reportWake),
+          inspect: scene => {
+            layer.scene = scene;
+            // inspect runs before the first draw. Dapple installs the panel
+            // and transport only once that draw reaches the surface.
+            void scene.surface.drawn.then(painted).then(swap).catch(failed);
+          },
+          onEvent: event => {
+            if (event.type === "button") layer.under?.mounted?.press(event.name);
+            if (shown.current === layer && event.summary) setSummary(JSON.stringify(event.summary));
+            queueMicrotask(reportWake);
+          },
+        };
         layer.wants = drawsView(module);
         layer.aware = layer.wants && s !== null;
         layer.el.classList.toggle("draws-view", layer.aware);
         if (!layer.aware) {
           layer.over = fig();
           place(layer);
-          layer.over.mounted = mountSketch(layer.over.el, { module, onError: failed, inspect: () => void painted().then(swap) });
+          layer.over.mounted = mountFigure(layer.over.el, options);
           return;
         }
         layer.size = `${s!.width}x${s!.height}`;
@@ -214,15 +250,14 @@ export function SketchHost({ version, medium, width, height, view, stage, d }: {
         under.el.inert = true;
         const over = (layer.over = fig());
         place(layer, false);
-        under.mounted = mountSketch(under.el, { module, onError: failed });
+        under.mounted = mountFigure(under.el, { module, ...(manifest && { manifest }), panel: false, autoplay: false, onError: failed });
         // The view figure's canvas is the stage, and it starts at the view on show. The person's
         // param changes on it are passed down, so what shows under it matches.
         const mirrored = new Map<string, unknown>();
-        over.mounted = mountSketch(over.el, {
-          module: { ...(module as object), canvas: { width: s!.width, height: s!.height } },
+        over.mounted = mountFigure(over.el, {
+          ...options,
+          module: { ...(module as object), size: { width: s!.width, height: s!.height } },
           initialParams: { view: viewParam(s!) },
-          onError: failed,
-          inspect: () => void painted().then(swap),
           onParamsChange: (values) => {
             for (const [name, value] of Object.entries(values)) {
               if (name === "view" || mirrored.get(name) === value || value === undefined) continue;
@@ -233,7 +268,7 @@ export function SketchHost({ version, medium, width, height, view, stage, d }: {
         });
       })
       .catch(failed);
-  }, [version, remount, ready, medium]);
+  }, [version, remount, ready, medium, moment, history]);
 
   // Each move of the view: every layer follows it.
   useEffect(() => {
@@ -250,5 +285,51 @@ export function SketchHost({ version, medium, width, height, view, stage, d }: {
     [],
   );
 
-  return <div class="sketch-host" ref={ref} data-sketch-version={version} />;
+  const keep = async () => {
+    const scene = shown.current?.scene;
+    if (!scene) return;
+    const runtime: FigureAttachment["runtime"] = scene.runtime;
+    // Read the count and the recorder together, before asking for a name.
+    const recording: Recording = {
+      version, name: "", seed: runtime.seed, completedTicks: scene.completedTicks(), inputs: JSON.parse(runtime.inputsJSON()),
+    };
+    const name = window.prompt("Name this moment")?.trim();
+    if (!name) return;
+    setSaving(true);
+    try {
+      const response = await fetch(at("/api/moment"), {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...recording, name }),
+      });
+      if (!response.ok) throw new Error((await response.json()).error);
+      setNotice("Kept “" + name + "”");
+    } catch (error) {
+      setNotice(String(error));
+    } finally {
+      setSaving(false);
+    }
+  };
+  const accepts = manifest?.accepts;
+  const names = Object.keys(manifest?.moments ?? {});
+  const cues = [
+    accepts?.pointer?.join(", "),
+    accepts?.keys && ("keys: " + (accepts.keys === "all" ? "all" : accepts.keys.join(", "))),
+    accepts?.wheel && "wheel", accepts?.pinch && "pinch",
+  ].filter(Boolean).join(" · ");
+  return <>
+    <div class="figure-host" ref={ref} data-figure-version={version} />
+    {manifest && !history && <div class="figure-controls">
+      {names.length > 0 && <select aria-label="Moment" value={moment ?? ""} onChange={e => d({ type: "moment", name: e.currentTarget.value || null })}>
+        <option value="">Live figure</option>
+        {names.map(name => <option key={name} value={name}>{name}{name === manifest.preview ? " (preview)" : ""}</option>)}
+      </select>}
+      {moment !== null ? <span>{loading ? "Replaying…" : "Snapshot"}</span> : <>
+        {cues && <span title="Use the hand tool to interact">{cues}</span>}
+        {status && <span role="status">{status}</span>}
+        {!drawsView(manifest) && <button disabled={loading || saving || !!figure.error} onClick={() => void keep()}>Keep moment</button>}
+        {summary && <output title={summary}>{summary}</output>}
+      </>}
+      <div ref={dock} hidden={moment !== null} />
+      {notice && <button title="Dismiss" onClick={() => setNotice("")}>{notice} ×</button>}
+    </div>}
+  </>;
 }

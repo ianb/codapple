@@ -1,18 +1,20 @@
 // What the server and the page say to each other. The server pushes events
 // over one EventSource (`GET /events`); the page sends requests as JSON POSTs.
 // Shared so both sides type-check against the same shapes.
+import type { Manifest } from "@ianb/dapple/headless";
 import type { Entry, Mark, Part, SeenView, Speech } from "./journal.js";
 import type { WorkInfo } from "./work.js";
 
 export type Commit = { sha: string; at: string; subject: string };
 
 /**
- * The sketch as the page loads it. `version` is a hash of the last good
- * bundle (served at /sketch.js?v=<version> and kept under .codapple/sketches/,
+ * The figure as the page loads it. `version` is a hash of the last good
+ * bundle (served at /figure.js?v=<version> and kept under .codapple/figures/,
  * so a replay can load the drawing the person saw); `error` is set while the
  * latest edit fails to build, and the last good version stays shown.
  */
-export type SketchState = { version: string; error?: string };
+export type FigureState = { version: string; error?: string; manifest?: Manifest };
+export type Recording = { version: string; name: string; completedTicks: number; seed: number; inputs: { type: string; tick?: number; [key: string]: unknown }[] };
 
 /** A model the agent can run on; id "" is the engine's own default. */
 export type AgentModel = { id: string; label: string };
@@ -25,7 +27,7 @@ export type WorkSnapshot = {
   info: WorkInfo;
   entries: Entry[];
   history: Commit[];
-  sketch: SketchState;
+  figure: FigureState;
   agent: AgentStatus;
   /** The studio's title, when the work is one of a studio's (its page links back to the studio's front page). */
   studio?: string | null;
@@ -36,7 +38,7 @@ export type ServerEvent =
   /** New journal entries; `from` is the index of the first, so a page that already has some skips them. */
   | { type: "entries"; from: number; entries: Entry[] }
   | { type: "history"; history: Commit[] }
-  | { type: "sketch"; sketch: SketchState }
+  | { type: "figure"; figure: FigureState }
   /** The work's info changed (a resize, a new title). */
   | { type: "info"; info: WorkInfo }
   | { type: "agent"; agent: AgentStatus }
@@ -45,7 +47,7 @@ export type ServerEvent =
   /** A development tool asks the page for its state; the page answers with POST /api/dev/answer. */
   | { type: "dev-request"; id: string; what: "state" | "log" };
 
-export type PostMessage = { thread?: string; parts: Part[]; marks: Mark[]; speech?: Speech; view?: SeenView };
+export type PostMessage = { thread?: string; parts: Part[]; marks: Mark[]; speech?: Speech; moment?: string; view?: SeenView };
 export type PostAction = { thread: string; action: "accept" | "close" };
 
 /** One word of a transcript with its time in ms from the recording's start. */

@@ -1,8 +1,8 @@
 // Bundling: the page's own code (src/client, with preact and dapple's browser
-// runtime) and the work's sketch. The page bundle is built in memory; in dev
+// runtime) and the work's figure. The page bundle is built in memory; in dev
 // mode esbuild watches its sources and each rebuild tells open pages to
-// reload. The sketch is bundled with dapple's own bundler, which resolves the
-// imports a sketch may make.
+// reload. The figure is bundled with dapple's own bundler, which resolves the
+// imports a figure may make.
 import { context } from "esbuild";
 import type { BuildContext, Plugin } from "esbuild";
 import { createHash } from "node:crypto";
@@ -86,11 +86,11 @@ export async function clientBundler(opts: { watch: boolean; onBuild: (build: str
   };
 }
 
-export type SketchBuild = { ok: true; code: string } | { ok: false; error: string };
+export type FigureBuild = { ok: true; code: string } | { ok: false; error: string };
 
-/** Bundle the work's sketch for the page (dapple's bundler: only the imports a sketch may make). */
-export async function buildSketch(entry: string): Promise<SketchBuild> {
-  if (!existsSync(entry)) return { ok: false, error: `no sketch at ${entry}` };
+/** Bundle the work's figure for the page (dapple's bundler: only the imports a figure may make). */
+export async function buildFigure(entry: string): Promise<FigureBuild> {
+  if (!existsSync(entry)) return { ok: false, error: `no figure at ${entry}` };
   try {
     const { bundleEntry } = await import("@ianb/dapple/bundle");
     return { ok: true, code: await bundleEntry(entry, { names: true }) };

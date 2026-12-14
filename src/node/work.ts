@@ -11,12 +11,16 @@ import type { Entry, NewEntry, Thread } from "../shared/journal.js";
 import { parseJournal, threads } from "../shared/journal.js";
 import type { WorkInfo } from "../shared/work.js";
 import { drawingFile, mediumOf } from "../shared/work.js";
+import { MANIFEST, manifestAt, newManifest, refreshManifest, writeManifest } from "./figure.js";
 import { svgStarter } from "./svg.js";
 import { kindOf } from "../shared/kinds.js";
 
-export const WORK_FILE = "work.json";
+export const SVG_INFO = "work.json";
+export function isWork(dir: string): boolean {
+  return existsSync(join(dir, SVG_INFO)) || (existsSync(join(dir, MANIFEST)) && existsSync(join(dir, JOURNAL_FILE)));
+}
 export const JOURNAL_FILE = "journal.jsonl";
-export const SKETCH_FILE = "sketch-tea.ts";
+export const FIGURE_FILE = "figure.ts";
 /** Logs, caches and renders: ignored by the work's git. */
 export const LOCAL_DIR = ".codapple";
 
@@ -30,13 +34,13 @@ export function newId(prefix: string): string {
   return `${prefix}-${randomBytes(4).toString("hex")}`;
 }
 
-/** The work containing `from`: the nearest folder upward that holds work.json. */
+/** The work containing `from`: the nearest folder upward that holds a figure or a standalone SVG work. */
 export function findWork(from: string): string {
   let dir = resolve(from);
   for (;;) {
-    if (existsSync(join(dir, WORK_FILE))) return dir;
+    if (isWork(dir)) return dir;
     const up = dirname(dir);
-    if (up === dir) throw new WorkError(`not in a work: no ${WORK_FILE} in ${resolve(from)} or above (codapple init makes one)`);
+    if (up === dir) throw new WorkError(`not in a work: no codapple work in ${resolve(from)} or above (codapple init makes one)`);
     dir = up;
   }
 }
@@ -49,7 +53,7 @@ function git(dir: string, args: string[]): string {
 function scopes(dir: string): string[] {
   let formerly: string[] = [];
   try {
-    formerly = (JSON.parse(readFileSync(join(dir, WORK_FILE), "utf8")) as WorkInfo).formerly ?? [];
+    formerly = readInfo(dir).formerly ?? [];
   } catch {}
   return [".", ...formerly.map((p) => `:(top)${p}`)];
 }
@@ -96,19 +100,19 @@ export function initStudio(dir: string, title: string): string {
 
 const STUDIO_AGENTS = (title: string): string => `# ${title}
 
-A codapple studio: each folder here with a work.json is one drawing, with its
+A codapple studio: each folder here with dapple.json or a standalone SVG work.json is one drawing, with its
 own agent session. This file is for instructions every drawing's agent
 follows: a house style, recurring places and names, things to avoid. Edit it
 freely; the agents read it at the start of each session.
 
 Other drawings are the sibling folders: read them for reference (their
-sketch-tea.ts, their journal.jsonl), but change only the drawing you are
+figure.ts, their journal.jsonl), but change only the drawing you are
 working on.
 `;
 
 
 /** The person's files: the work's info. The agent's commits leave them out. (Paint is not a file: it is in messages.) */
-export const PERSON_PATHS = ["work.json"];
+export const PERSON_PATHS = [SVG_INFO];
 
 /**
  * Commit some of the work's files (pathspecs; default all) and the journal;
@@ -167,7 +171,7 @@ export function history(dir: string, limit = 200): Commit[] {
 /** A file's text as of a commit. */
 /**
  * The work's code as of a commit, written into `into`: its TypeScript, script
- * and JSON files (not assets, nor the journal), so the sketch it had can be
+ * and JSON files (not assets, nor the journal), so the figure it had can be
  * built again. Returns the files written.
  */
 export function codeAt(dir: string, commit: string, into: string): string[] {
@@ -178,7 +182,7 @@ export function codeAt(dir: string, commit: string, into: string): string[] {
     // (ls-tree matches no magic pathspec for the repository's root: a work at the root lists the whole tree.)
     const listed = git(dir, ["ls-tree", "-r", "--name-only", "--full-name", commit, ...(at === "" ? [] : ["--", `:(top)${at}`])]).split("\n").filter((f) => f !== "");
     if (listed.length === 0) continue;
-    const files = listed.map((f) => f.slice(at.length)).filter((f) => /\.(ts|tsx|js|mjs|json|svg)$/.test(f) && !f.startsWith("assets/") && !f.startsWith(".codapple/"));
+    const files = listed.map((f) => f.slice(at.length)).filter((f) => /\.(ts|tsx|js|mjs|json|svg|png|webp|jpe?g)$/.test(f) && !f.startsWith("assets/") && !f.startsWith(".codapple/"));
     for (const f of files) {
       const out = join(into, f);
       mkdirSync(dirname(out), { recursive: true });
@@ -198,7 +202,24 @@ export function fileAt(dir: string, commit: string, path: string): string | null
 }
 
 export function readInfo(dir: string): WorkInfo {
-  return JSON.parse(readFileSync(join(dir, WORK_FILE), "utf8")) as WorkInfo;
+  if (!existsSync(join(dir, MANIFEST))) return JSON.parse(readFileSync(join(dir, SVG_INFO), "utf8")) as WorkInfo;
+  const { title, size, hosts } = manifestAt(dir);
+  const host = hosts?.codapple as Pick<WorkInfo, "kind" | "intention" | "formerly"> | undefined;
+  if (!host?.kind || typeof host.intention !== "string" || !size || !title) throw new WorkError(`${dir}: dapple.json needs title, size and hosts.codapple with kind and intention`);
+  return { ...host, title, ...size, medium: "dapple" };
+}
+
+/** Only the title and host data are editable here. Dapple generates size from figure.ts. */
+export function writeInfo(dir: string, info: WorkInfo): void {
+  if (mediumOf(info) === "svg") {
+    writeFileSync(join(dir, SVG_INFO), JSON.stringify(info, null, 2) + "\n");
+    return;
+  }
+  const manifest = manifestAt(dir);
+  const { title, kind, intention, formerly } = info;
+  writeManifest(dir, { ...manifest, title, hosts: { ...manifest.hosts, codapple: {
+    ...(manifest.hosts?.codapple as object), kind, intention, formerly,
+  } } });
 }
 
 export function readJournal(dir: string): Entry[] {
@@ -218,28 +239,31 @@ export function appendEntry(dir: string, entry: NewEntry, opts: { commit?: strin
 }
 
 /**
- * Make a new work in `dir`: work.json, its drawing file (the kind's starter sketch, or a blank SVG, sized to the work),
+ * Make a new work in `dir`: metadata, its drawing file (the kind's starter figure, or a blank SVG, sized to the work),
  * an empty journal whose first message is the person's intention, and a first
  * commit.
  */
 export function initWork(dir: string, info: WorkInfo, opts: { via?: "studio" } = {}): string {
   const root = resolve(dir);
-  if (existsSync(join(root, WORK_FILE))) throw new WorkError(`${root} already holds a work`);
+  if ([MANIFEST, FIGURE_FILE, SVG_INFO, JOURNAL_FILE, "drawing.svg"].some(name => existsSync(join(root, name)))) throw new WorkError(`${root} already holds a work`);
   // Drawings do not nest: a drawing's folder is its own, and a studio does not look inside it.
   for (let up = dirname(root); up !== dirname(up); up = dirname(up)) {
-    if (existsSync(join(up, WORK_FILE))) throw new WorkError(`${up} is a drawing: drawings do not go inside drawings`);
+    if (isWork(up)) throw new WorkError(`${up} is a drawing: drawings do not go inside drawings`);
   }
   const kind = kindOf(info.kind);
   mkdirSync(join(root, "assets"), { recursive: true });
-  writeFileSync(join(root, WORK_FILE), `${JSON.stringify(info, null, 2)}\n`);
   writeFileSync(join(root, JOURNAL_FILE), "");
   writeFileSync(join(root, "assets", ".keep"), "");
   writeFileSync(join(root, ".gitignore"), `${LOCAL_DIR}/\n`);
   const medium = mediumOf(info);
-  if (medium === "svg") writeFileSync(join(root, drawingFile("svg")), svgStarter(kind, info.width, info.height));
-  else {
-    const starter = readFileSync(join(KINDS_DIR, kind.id, "starter-tea.ts"), "utf8");
-    writeFileSync(join(root, SKETCH_FILE), starter.replace(/^const WORK = .*$/m, `const WORK = { width: ${info.width}, height: ${info.height} };`));
+  if (medium === "svg") {
+    writeInfo(root, info);
+    writeFileSync(join(root, drawingFile("svg")), svgStarter(kind, info.width, info.height));
+  } else {
+    const starter = readFileSync(join(KINDS_DIR, kind.id, "figure.ts"), "utf8");
+    writeFileSync(join(root, FIGURE_FILE), starter.replace(/^const WORK = .*$/m, `const WORK = { width: ${info.width}, height: ${info.height} };`));
+    writeManifest(root, newManifest(info));
+    refreshManifest(root);
   }
   // In a studio the repository is the studio's; a work on its own gets one.
   if (studioOf(root) === null && !existsSync(join(root, ".git"))) git(root, ["init", "-q", "-b", "main"]);

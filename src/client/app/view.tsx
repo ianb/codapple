@@ -1,6 +1,6 @@
 // view: the page as a function of the Model. Event handlers only turn DOM
 // events into Msgs (converting screen points to work units); nothing here
-// keeps state, except the sketch host, which mounts dapple's figure.
+// keeps state, except the figure host, which mounts dapple's figure.
 import type { JSX } from "preact";
 import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import type { AgentEntry, Entry, Mark, MessageEntry, Part, Shape, Thread, Vec2 } from "../../shared/journal.js";
@@ -16,7 +16,7 @@ import { composerParts } from "./model.js";
 import { sameMessage } from "./update.js";
 import type { Commit } from "../../shared/protocol.js";
 import { ModelMenu } from "../model-menu.js";
-import { SketchHost } from "./sketch-host.js";
+import { FigureHost } from "./figure-host.js";
 import { at } from "../base.js";
 
 type D = Dispatch<Msg>;
@@ -167,9 +167,13 @@ function Stage({ m, d, shownMarks }: { m: Model; d: D; shownMarks: Shown[] }): J
   // Where a hand press began, until it drags far enough to be a pan.
   const handDown = useRef<[number, number] | null>(null);
   const pointer = (phase: "down" | "move" | "up") => (e: PointerEvent) => {
+    const target = e.target as Element;
+    if (target.closest(".figure-controls")) return;
     const hand = tool.mode === "pan" && e.button !== 1;
+    // A declared drag belongs to the figure. Middle drag still moves the sheet.
+    if (hand && !m.moment && target.closest(".dapple-stage") && (accepts?.pointer?.includes("drag") || accepts?.pinch)) return;
     // The hand leaves the drawing's own controls to them.
-    if (hand && phase === "down" && (e.target as Element).closest?.(".sketch-host input, .sketch-host button, .sketch-host select, .sketch-host label, .sketch-host a") != null) return;
+    if (hand && phase === "down" && (e.target as Element).closest?.(".figure-host input, .figure-host button, .figure-host select, .figure-host label, .figure-host a") != null) return;
     // Capturing would take the click from the drawing: the hand captures only once it drags (other tools at once).
     if (phase === "down" && !hand) (e.currentTarget as Element).setPointerCapture(e.pointerId);
     if (phase === "down" && hand) handDown.current = [e.clientX, e.clientY];
@@ -185,6 +189,7 @@ function Stage({ m, d, shownMarks }: { m: Model; d: D; shownMarks: Shown[] }): J
     const el = ref.current;
     if (el === null) return;
     const wheel = (e: WheelEvent): void => {
+      if (e.defaultPrevented || (e.target as Element).closest(".figure-controls")) return;
       e.preventDefault();
       const [x, y] = toStage(e);
       d({ type: "wheel", x, y, dx: e.deltaX, dy: e.deltaY, zoom: e.ctrlKey || e.metaKey });
@@ -205,7 +210,8 @@ function Stage({ m, d, shownMarks }: { m: Model; d: D; shownMarks: Shown[] }): J
   const scale = m.view.scale;
   // In history, the drawing as of that commit (now's stays up until it loads); "" when that commit had none.
   const past = m.past;
-  const shownSketch = past === null || past.sketch === undefined ? m.work!.sketch.version : past.sketch === null ? "" : past.sketch.version;
+  const shownFigure = past === null || past.figure === undefined ? m.work!.figure : past.figure;
+  const accepts = shownFigure?.manifest?.accepts;
   // Strokes are marks in messages: the one being written and the focused thread's, drawn in their layers' colors.
   const strokes = (layer: string): Stroke[] => [
     ...shownMarks.flatMap(({ mark }) => (mark.shape.kind === "paint" && mark.shape.layer === layer ? [{ id: mark.id, size: mark.shape.size, points: mark.shape.points, ...(mark.shape.erase === true ? { erase: true } : {}) }] : [])),
@@ -221,7 +227,7 @@ function Stage({ m, d, shownMarks }: { m: Model; d: D; shownMarks: Shown[] }): J
         <div class="base" style={{ background: kind.base.color }} />
       </div>
       {/* In the stage, not the sheet: a drawing that draws the view itself is the stage's size; the host places each figure. */}
-      {m.layersShown.render && shownSketch !== "" && <SketchHost version={shownSketch} medium={mediumOf(info)} width={info.width} height={info.height} view={m.view} stage={m.stage} d={d} />}
+      {m.layersShown.render && shownFigure?.version && <FigureHost figure={shownFigure} moment={past ? null : m.moment} history={!!past} medium={mediumOf(info)} width={info.width} height={info.height} view={m.view} stage={m.stage} d={d} />}
       <div class="sheet over" style={{ width: `${info.width}px`, height: `${info.height}px`, transform: `translate(${m.view.x}px, ${m.view.y}px) scale(${scale})` }}>
         {m.labelDraft !== null && (
           // Keyed by place, so each draft is its own input and its blur names it.
@@ -267,13 +273,13 @@ function Stage({ m, d, shownMarks }: { m: Model; d: D; shownMarks: Shown[] }): J
         </g>
       </svg>
       {past !== null && <Scrubber m={m} past={past} d={d} />}
-      {past === null && m.work!.sketch.error !== undefined && (
-        <details class="sketch-error">
+      {past === null && m.work!.figure.error !== undefined && (
+        <details class="figure-error">
           <summary>the agent's latest edit does not build; showing the last good drawing</summary>
-          {m.work!.sketch.error}
+          {m.work!.figure.error}
         </details>
       )}
-      {m.sketchRun !== null && !m.sketchRun.ok && m.sketchRun.version === m.work!.sketch.version && <div class="sketch-error">the drawing failed: {m.sketchRun.error}</div>}
+      {m.figureRun !== null && !m.figureRun.ok && m.figureRun.version === m.work!.figure.version && <div class="figure-error">the drawing failed: {m.figureRun.error}</div>}
     </div>
   );
 }
@@ -469,6 +475,7 @@ function MessageView({ msg, focus, d, numbers, hover, shown }: { msg: MessageEnt
       <div class="who">
         {/* A message an agent wrote for the person is never shown as the person's own. */}
         {author(msg) === "agent" ? "agent" : author(msg) === "person" ? "you" : <span class="via-tag">studio agent, for you</span>}
+        {msg.moment && <span class="spoken-tag">moment · {msg.moment}</span>}
         {marked && focus && (
           <button class={`marks-toggle ${shown ? "on" : ""}`} title={shown ? "Hide this message's marks on the picture" : "Keep this message's marks on the picture"} onClick={(e) => {
             e.stopPropagation();
@@ -738,9 +745,9 @@ function Scrubber({ m, past, d }: { m: Model; past: Past; d: D }): JSX.Element {
         </span>
         {c !== undefined && <span class="at">{when(c.at)}</span>}
         <span class="subject">{c?.subject ?? past.sha.slice(0, 7)}</span>
-        {past.sketch === undefined && <span class="note">loading the drawing…</span>}
-        {past.sketch === null && <span class="note">no drawing yet at this point</span>}
-        {past.sketch?.error !== undefined && <span class="note">the drawing at this point did not build</span>}
+        {past.figure === undefined && <span class="note">loading the drawing…</span>}
+        {past.figure === null && <span class="note">no drawing yet at this point</span>}
+        {past.figure?.error !== undefined && <span class="note">the drawing at this point did not build</span>}
       </span>
     </div>
   );

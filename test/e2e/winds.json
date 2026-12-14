@@ -1,0 +1,5 @@
+[
+  { "clickOn": "[data-tool='{\"mode\":\"pan\"}']" },
+  { "clickOn": ".dapple-stage input[aria-label='Air currents']" },
+  { "waitFor": "Array.from(document.querySelectorAll('.dapple-svg text')).some(t => t.textContent.includes('Moist trade winds'))" }
+]

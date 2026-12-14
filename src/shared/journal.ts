@@ -43,7 +43,7 @@ export type Shape =
   /**
    * A brush stroke on one of the kind's layers: rough intent ("mountains
    * here"). Strokes are part of the message they were painted into, not a
-   * saved layer; the agent puts what they mean into its sketch. `erase`: the
+   * saved layer; the agent puts what they mean into its figure. `erase`: the
    * person rubbed out this layer here ("no mountains here").
    */
   | { kind: "paint"; layer: string; size: number; points: Vec2[]; erase?: boolean }
@@ -101,6 +101,8 @@ export type MessageEntry = Base & {
   speech?: Speech;
   /** What the person was looking at when they sent it (`SeenView`); missing in messages from before views were kept. */
   view?: SeenView;
+  /** Named snapshot visible when this message was sent. */
+  moment?: string;
   /** Written by the studio's agent on the person's behalf (`codapple studio tell`), not typed by them. */
   via?: "studio";
 };

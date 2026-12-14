@@ -3,9 +3,7 @@
 // part of what the person says), so an agent has something to draw and a page
 // has something to show. `codapple dev demo <dir>`.
 import type { Mark, Part, Vec2 } from "../shared/journal.js";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { WORK_FILE, appendEntry, initWork, newId, readInfo } from "../node/work.js";
+import { writeInfo, appendEntry, initWork, newId, readInfo } from "../node/work.js";
 
 type Stroke = { size: number; points: Vec2[] };
 
@@ -47,7 +45,7 @@ export function demoMessage(intention: string): { parts: Part[]; marks: Mark[] }
 export function makeDemo(dir: string, intention: string): string {
   // The intention goes in as the first message with the paint, not as initWork's text-only one.
   const root = initWork(dir, { kind: "map", title: "The Varrow Isles", intention: "", width: 1200, height: 860 });
-  writeFileSync(join(root, WORK_FILE), `${JSON.stringify({ ...readInfo(root), intention }, null, 2)}\n`);
+  writeInfo(root, { ...readInfo(root), intention });
   appendEntry(root, { type: "message", id: newId("m"), thread: newId("t"), by: "person", ...demoMessage(intention) });
   appendEntry(root, {
     type: "message",

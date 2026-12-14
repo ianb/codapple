@@ -13,6 +13,7 @@ export type Step =
   /** Move the mouse to a work point without pressing (hover a mark). */
   | { hover: Vec2 }
   | { clickOn: string }
+  | { select: string; value: string }
   | { type: string }
   | { key: string }
   | { wait: number }
@@ -57,6 +58,8 @@ export async function drive(page: Page, steps: readonly Step[], onShot: (name: s
       await page.mouse.click(x, y);
     } else if ("clickOn" in step) {
       await page.click(step.clickOn);
+    } else if ("select" in step) {
+      await page.selectOption(step.select, { value: step.value });
     } else if ("type" in step) {
       await page.keyboard.type(step.type);
     } else if ("key" in step) {

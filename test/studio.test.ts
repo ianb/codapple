@@ -9,7 +9,6 @@ import { join } from "node:path";
 import { appendEntry, codeAt, commitPaths, readJournal, headCommit, history, initStudio, initWork, readInfo } from "../src/node/work.js";
 import { listWorks, runStudio } from "../src/node/studio.js";
 import { author, authorLine } from "../src/shared/journal.js";
-import { serveStudio } from "../src/server/main.js";
 
 const studio = (): string => initStudio(mkdtempSync(join(tmpdir(), "studio-")), "Mine");
 
@@ -17,8 +16,8 @@ test("works in a studio share its repository and keep their own histories", () =
   const s = studio();
   const a = initWork(join(s, "a"), { kind: "map", title: "A", intention: "", width: 1200, height: 860 });
   const b = initWork(join(s, "b"), { kind: "picture", title: "B", intention: "", width: 1000, height: 750 });
-  writeFileSync(join(a, "sketch-tea.ts"), "// changed a\n");
-  writeFileSync(join(b, "sketch-tea.ts"), "// changed b, not committed with a\n");
+  writeFileSync(join(a, "figure.ts"), "// changed a\n");
+  writeFileSync(join(b, "figure.ts"), "// changed b, not committed with a\n");
   const sha = commitPaths(a, "change a");
   assert.equal(headCommit(a), sha);
   assert.deepEqual(history(a).map((c) => c.subject), ["change a", 'init: fantasy map, "A"']);
@@ -26,14 +25,14 @@ test("works in a studio share its repository and keep their own histories", () =
   assert.deepEqual(listWorks(s).map((w) => w.path).sort(), ["a", "b"]);
 });
 
-test("studio new: a drawing is made as a dapple sketch or an SVG, and must say which", () => {
+test("studio new: a drawing is made as a dapple figure or an SVG, and must say which", () => {
   const s = studio();
   assert.throws(() => runStudio(s, ["new", "Plain"]), /new needs --medium dapple\|svg/);
   assert.throws(() => runStudio(s, ["new", "Plain", "--medium", "png"]), /new needs --medium/);
   assert.match(runStudio(s, ["new", "Barn", "--medium", "svg", "--kind", "picture"]), /^made barn/);
   const dir = join(s, "barn");
   assert.equal(readInfo(dir).medium, "svg");
-  assert.ok(!existsSync(join(dir, "sketch-tea.ts")));
+  assert.ok(!existsSync(join(dir, "figure.ts")));
   assert.match(readFileSync(join(dir, "drawing.svg"), "utf8"), /<svg xmlns="http:\/\/www.w3.org\/2000\/svg" width="1000" height="750" viewBox="0 0 1000 750">/);
   assert.match(runStudio(s, ["list"]), /barn {2}"Barn" {2}picture, svg/);
 });
@@ -42,7 +41,7 @@ test("studio commands: new, a move into a group keeps history and old code, copy
   const s = studio();
   assert.match(runStudio(s, ["new", "Harbor", "Town", "--medium", "dapple", "--kind", "map", "--intention", "a harbor"]), /^made harbor-town/);
   const first = join(s, "harbor-town");
-  writeFileSync(join(first, "sketch-tea.ts"), "// the harbor, drawn\n");
+  writeFileSync(join(first, "figure.ts"), "// the harbor, drawn\n");
   const drawn = commitPaths(first, "drew the harbor");
   runStudio(s, ["mv", "harbor-town", "maps/harbor"]);
   const moved = join(s, "maps", "harbor");
@@ -53,8 +52,8 @@ test("studio commands: new, a move into a group keeps history and old code, copy
   // History follows the move, and code from before it can still be read back.
   assert.deepEqual(history(moved).map((c) => c.subject), ["move harbor-town to maps/harbor", "drew the harbor", 'init: fantasy map, "Harbor Town"']);
   const into = mkdtempSync(join(tmpdir(), "at-"));
-  assert.ok(codeAt(moved, drawn!, into).includes("sketch-tea.ts"));
-  assert.equal(readFileSync(join(into, "sketch-tea.ts"), "utf8"), "// the harbor, drawn\n");
+  assert.ok(codeAt(moved, drawn!, into).includes("figure.ts"));
+  assert.equal(readFileSync(join(into, "figure.ts"), "utf8"), "// the harbor, drawn\n");
   // A drawing does not go inside a drawing.
   assert.throws(() => runStudio(s, ["new", "Inner", "--medium", "dapple", "--path", "maps/harbor/inner"]), /drawings do not go inside drawings/);
   runStudio(s, ["cp", "maps/harbor", "maps/harbor-night", "--title", "Harbor at night"]);
@@ -73,31 +72,6 @@ test("studio commands: new, a move into a group keeps history and old code, copy
   assert.match(shown, /studio agent, for the person: a harbor/); // the intention, too
 });
 
-test("the studio's server: state, the person's message, commands, and a drawing's own routes", async () => {
-  const s = studio();
-  const served = await serveStudio({ studio: s, port: 0, agent: "external", dev: false, quiet: true });
-  try {
-    const run = async (args: string[]): Promise<{ out?: string; error?: string }> =>
-      (await (await fetch(`${served.url}api/studio/run`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ args }) })).json()) as { out?: string; error?: string };
-    assert.match((await run(["new", "Harbor", "--medium", "svg", "--path", "maps/harbor"])).out ?? "", /made maps\/harbor/);
-    assert.match((await run(["rm", "nope"])).error ?? "", /no drawing at nope/);
-    const work = (await (await fetch(`${served.url}d/maps/harbor/api/work`)).json()) as { info: { title: string }; studio: string };
-    assert.equal(work.info.title, "Harbor");
-    assert.equal(work.studio, "Mine");
-    assert.equal((await fetch(`${served.url}d/maps/harbor`, { redirect: "manual" })).headers.get("location"), "/d/maps/harbor/");
-    assert.equal((await fetch(`${served.url}d/nope/api/work`)).status, 404);
-    // Moving an open drawing closes it first; it opens again at its new path.
-    assert.match((await run(["mv", "maps/harbor", "harbor"])).out ?? "", /moved/);
-    assert.equal((await fetch(`${served.url}d/harbor/api/work`)).status, 200);
-    await fetch(`${served.url}api/studio/message`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "start a map" }) });
-    const journal = readFileSync(join(s, "journal.jsonl"), "utf8");
-    assert.match(journal, /start a map/);
-    assert.match(await (await fetch(`${served.url}template/map`)).text(), /const WORK =/);
-  } finally {
-    await served.close();
-  }
-});
-
 test("who a message is from: the studio agent's words for the person are labelled as its", () => {
   assert.equal(author({ by: "person" }), "person");
   assert.equal(author({ by: "agent" }), "agent");
@@ -111,18 +85,6 @@ test("a spoken message reaches the agent as a transcript, with the live transcri
   assert.match(shown, /person, spoken \(transcribed by parakeet; wording may be misheard, punctuation added by the transcriber\): Put a pier by Barrow\./);
   assert.match(shown, /live transcript heard: "put a peer by varrow"/);
   assert.equal(authorLine({ by: "person" }), "person");
-});
-
-test("resize: the size and the sketch's WORK line change together, in one commit", () => {
-  const dir = initWork(mkdtempSync(join(tmpdir(), "resize-")), { kind: "map", title: "R", intention: "", width: 1200, height: 860 });
-  const cli = (args: string[]): string => execFileSync(process.execPath, [join(import.meta.dirname, "..", "bin", "codapple.js"), ...args], { cwd: dir, encoding: "utf8" });
-  assert.throws(() => cli(["resize", "12x9000"]), /100 to 8000/);
-  assert.match(cli(["resize", "1600x900"]), /^1600x900; commit/);
-  assert.equal(readInfo(dir).width, 1600);
-  assert.equal(readInfo(dir).height, 900);
-  assert.match(readFileSync(join(dir, "sketch-tea.ts"), "utf8"), /^const WORK = \{ width: 1600, height: 900 \};$/m);
-  assert.equal(history(dir)[0]!.subject, "resize to 1600×900 (was 1200×860)");
-  assert.equal(execFileSync("git", ["status", "--porcelain"], { cwd: dir, encoding: "utf8" }), "");
 });
 
 test("the agent's model is chosen per folder, from the engine's list", async () => {

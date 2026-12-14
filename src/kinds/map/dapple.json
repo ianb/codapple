@@ -1,0 +1,31 @@
+{
+  "title": "Fantasy map",
+  "description": "Fantasy map",
+  "moments": {
+    "start": {
+      "at": 0
+    }
+  },
+  "preview": "start",
+  "renderers": {
+    "checked": []
+  },
+  "hosts": {
+    "codapple": {
+      "kind": "map",
+      "intention": ""
+    }
+  },
+  "inputVersion": 1,
+  "accepts": {
+    "time": "none"
+  },
+  "size": {
+    "width": 1200,
+    "height": 860
+  },
+  "images": [],
+  "sound": false,
+  "summary": false,
+  "digest": "5b7b47c8502f899f0d17c1845e0efc7333c1d8c366d5be2d35713820814594f3"
+}

@@ -134,6 +134,7 @@ const app = startApp<Model, Msg, Effect>({
 // rebuilds the text box, say). Text fields handle their own keys, ⌘Z included.
 document.addEventListener("keydown", (e) => {
   const target = e.target as HTMLElement;
+  if (e.defaultPrevented || target.closest(".figure-controls, .figure-host")) return;
   if (target.isContentEditable || target.tagName === "INPUT" || target.tagName === "SELECT" || target.tagName === "TEXTAREA") return;
   // Enter sends the message; on a focused button it must not also press it.
   if (e.key === "Enter" && target.tagName === "BUTTON") e.preventDefault();

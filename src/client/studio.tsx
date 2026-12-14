@@ -182,7 +182,7 @@ function Studio({ s }: { s: StudioState }): JSX.Element {
         <section class="kinds">
           <h2>Starting points</h2>
           <p class="note">What a new drawing can be: its size, and the paint layers you mark it with. Ask the studio agent what a kind starts from.</p>
-          <p class="note">Each drawing is also made as one of two mediums, for good: a <b>dapple sketch</b> (code: it can move, take clicks and draw more detail as you zoom in) or an <b>SVG</b> (one static illustration, sharp at any zoom). Say which when you ask for one.</p>
+          <p class="note">Choose a <b>Dapple figure</b> for a still or interactive drawing made with code. It can display as SVG. Choose <b>standalone SVG</b> to edit one static image file directly.</p>
           <div class="kind-list">
             {s.kinds.map((k) => (
               <div key={k.id} class="kind">

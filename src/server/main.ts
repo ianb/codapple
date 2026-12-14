@@ -1,6 +1,6 @@
 // codapple serve: the local server for one work. It serves the page, pushes
 // every change in the work's folder to it over one EventSource, takes the
-// page's messages (strokes and all) and recordings, bundles the agent's sketch for the
+// page's messages (strokes and all) and recordings, bundles the agent's figure for the
 // page to run, and runs an agent adapter (agents.ts). The folder stays the
 // truth: the CLI and the agent can change it at any time, and the watcher
 // passes the change on.
@@ -9,15 +9,15 @@ import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { existsSync, readFileSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
 import type { FSWatcher } from "node:fs";
-import { extname, join, normalize, resolve } from "node:path";
+import { dirname, extname, join, normalize, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { randomBytes } from "node:crypto";
 import type { Entry, MessageEntry } from "../shared/journal.js";
 import { CHAT_THREAD, parseJournal, replyAction, threads, transition } from "../shared/journal.js";
-import type { AgentStatus, ClientLogRecord, PostAction, PostMessage, ServerEvent, SketchState, WorkSnapshot } from "../shared/protocol.js";
+import type { AgentStatus, ClientLogRecord, PostAction, PostMessage, Recording, ServerEvent, FigureState, WorkSnapshot } from "../shared/protocol.js";
 import {
   JOURNAL_FILE,
-  SKETCH_FILE,
+  FIGURE_FILE, isWork, SVG_INFO,
   appendEntry,
   commitPaths,
   journalAt,
@@ -38,7 +38,9 @@ import { listWorks, runStudio, template, touches } from "../node/studio.js";
 import { KINDS, kindOf } from "../shared/kinds.js";
 import type { Logger } from "./log.js";
 import { makeLogger } from "./log.js";
-import { buildSketch, clientBundler } from "./bundle.js";
+import { buildFigure, clientBundler } from "./bundle.js";
+import { keepMoment, momentImage } from "./moments.js";
+import { MANIFEST, lastSnapshot } from "../node/figure.js";
 import { svgProblem } from "../node/svg.js";
 import { drawingFile, mediumOf } from "../shared/work.js";
 import type { ClientBundle } from "./bundle.js";
@@ -137,7 +139,10 @@ export async function serve(opts: ServeOptions): Promise<Served> {
   const server = listenWith((req, res) => (open === null ? Promise.reject(new HttpError(503, "starting")) : open.routes(req, res)), () => open?.log ?? null);
   const port = await listen(server, opts.port);
   const url = `http://localhost:${port}/`;
-  const w = await openWork({ ...opts, base: url, studio: null });
+  const w = await openWork({ ...opts, base: url, studio: null }).catch(async error => {
+    await closeServer(server);
+    throw error;
+  });
   open = w;
   return { url, port, work: opts.work, log: w.log, agent: w.agent, askPage: w.askPage, close: async () => {
     await w.close();
@@ -188,7 +193,7 @@ export async function serveStudio(opts: Omit<ServeOptions, "work"> & { studio: s
     for (let i = 1; i <= parts.length; i++) {
       const path = parts.slice(0, i).join("/");
       if (!/^[a-z0-9][a-z0-9-]*(\/[a-z0-9][a-z0-9-]*)*$/.test(path)) return null;
-      if (existsSync(join(dir, ...parts.slice(0, i), "work.json"))) return { path, rest: `/${parts.slice(i).join("/")}` };
+      if (isWork(join(dir, ...parts.slice(0, i)))) return { path, rest: `/${parts.slice(i).join("/")}` };
     }
     return null;
   };
@@ -303,7 +308,10 @@ export async function serveStudio(opts: Omit<ServeOptions, "work"> & { studio: s
     const thumb = /^\/thumb\/(.+)\.png$/.exec(path);
     if (method === "GET" && thumb !== null) {
       const w = workOf(thumb[1]!.split("/"));
-      const file = w === null || w.rest !== "/" ? null : join(dir, ...w.path.split("/"), ".codapple", "render", "latest", "frame-0000.png");
+      if (!w || w.rest !== "/") throw new HttpError(404, "no drawing");
+      const work = join(dir, w.path);
+      const latest = join(work, ".codapple", "render", "latest");
+      const file = mediumOf(readInfo(work)) === "svg" ? join(latest, "input-0000.png") : lastSnapshot(latest);
       if (file === null || !existsSync(file)) throw new HttpError(404, "no picture yet");
       res.writeHead(200, { "content-type": "image/png", "cache-control": "no-store" });
       return void res.end(readFileSync(file));
@@ -324,7 +332,11 @@ export async function serveStudio(opts: Omit<ServeOptions, "work"> & { studio: s
     throw new HttpError(404, `no route ${method} ${path}`);
   };
   const server = listenWith(handle, () => log);
-  const port = await listen(server, opts.port);
+  const port = await listen(server, opts.port).catch(async error => {
+    clearInterval(poll);
+    await client.dispose();
+    throw error;
+  });
   base = `http://localhost:${port}/`;
   // For codapple studio commands (and a sandboxed agent's), which hand their work to this server.
   writeFileSync(join(localDir(dir), "server.json"), JSON.stringify({ url: base, pid: process.pid, agent: opts.agent }));
@@ -366,7 +378,13 @@ function listenWith(handle: (req: IncomingMessage, res: ServerResponse) => Promi
 }
 
 async function listen(server: Server, port: number): Promise<number> {
-  await new Promise<void>((done) => server.listen(port, "127.0.0.1", done));
+  await new Promise<void>((done, reject) => {
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", () => {
+      server.off("error", reject);
+      done();
+    });
+  });
   const address = server.address();
   return typeof address === "object" && address !== null ? address.port : port;
 }
@@ -381,6 +399,9 @@ async function closeServer(server: Server): Promise<void> {
 /** Open a work: its routes answer under `base` (the page's full URL, ending in /). */
 async function openWork(opts: ServeOptions & { base: string; studio: string | null }): Promise<OpenWork> {
   const dir = opts.work;
+  if (!existsSync(join(dir, MANIFEST)) && mediumOf(readInfo(dir)) === "dapple") {
+    throw new HttpError(409, "This work needs migration. Review codapple migrate " + dir + " first.");
+  }
   const log = makeLogger(localDir(dir, "logs"), { quiet: opts.quiet ?? false });
   const clients = new Set<ServerResponse>();
   const waiting = new Map<string, (data: unknown) => void>();
@@ -401,39 +422,49 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
     },
   });
 
-  // --- the sketch ----------------------------------------------------------
-  let sketch: SketchState = { version: "" };
-  const sketchDir = localDir(dir, "sketches");
-  const sketchCode = (version: string): string | null => {
-    const file = join(sketchDir, `${version}.js`);
+  // --- the figure ----------------------------------------------------------
+  let figure: FigureState = { version: "" };
+  const figureDir = localDir(dir, "figures");
+  const figureCode = (version: string): string | null => {
+    const file = join(figureDir, `${version}.js`);
     return /^[0-9a-f]{12}$/.test(version) && existsSync(file) ? readFileSync(file, "utf8") : null;
   };
-  // The drawing's medium: a dapple sketch is bundled to /sketch.js; an SVG is checked and served as /drawing.svg.
+  // The drawing's medium: a dapple figure is bundled to /figure.js; an SVG is checked and served as /drawing.svg.
   const medium = mediumOf(readInfo(dir));
-  const sketchSvg = (version: string): string | null => {
-    const file = join(sketchDir, `${version}.svg`);
+  const figureSvg = (version: string): string | null => {
+    const file = join(figureDir, `${version}.svg`);
     return /^[0-9a-f]{12}$/.test(version) && existsSync(file) ? readFileSync(file, "utf8") : null;
   };
   /** Build a drawing file: a bundle, or a checked SVG, kept under its content hash. */
-  const buildDrawing = async (file: string): Promise<{ ok: true; version: string } | { ok: false; error: string }> => {
+  const buildDrawing = async (file: string): Promise<({ ok: true } & FigureState) | { ok: false; error: string }> => {
     if (medium === "svg") {
       if (!existsSync(file)) return { ok: false, error: `no drawing at ${file}` };
       const text = readFileSync(file, "utf8");
       const problem = svgProblem(text);
       if (problem !== null) return { ok: false, error: problem };
       const version = createHash("sha256").update(text).digest("hex").slice(0, 12);
-      writeFileSync(join(sketchDir, `${version}.svg`), text);
+      writeFileSync(join(figureDir, `${version}.svg`), text);
       return { ok: true, version };
     }
-    const result = await buildSketch(file);
+    const result = await buildFigure(file);
     if (!result.ok) return result;
-    const version = createHash("sha256").update(result.code).digest("hex").slice(0, 12);
-    writeFileSync(join(sketchDir, `${version}.js`), result.code);
-    return { ok: true, version };
+    try {
+      const { readManifest } = await import("@ianb/dapple/headless");
+      const manifest = readManifest(dirname(file));
+      const hash = createHash("sha256").update(result.code).update(JSON.stringify(manifest));
+      for (const recipe of Object.values(manifest.moments ?? {})) {
+        if (recipe.inputs) hash.update(readFileSync(join(dirname(file), recipe.inputs)));
+      }
+      const version = hash.digest("hex").slice(0, 12);
+      writeFileSync(join(figureDir, `${version}.js`), result.code);
+      return { ok: true, version, manifest };
+    } catch (error) {
+      return { ok: false, error: String(error) };
+    }
   };
   let building: Promise<void> | null = null;
   let again = false;
-  const rebuildSketch = async (): Promise<void> => {
+  const rebuildFigure = async (): Promise<void> => {
     if (building !== null) {
       again = true;
       return building;
@@ -445,28 +476,28 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
         const result = await buildDrawing(join(dir, drawingFile(medium)));
         if (result.ok) {
           const version = result.version;
-          sketch = { version };
-          log.info("sketch.built", { version, ms: Date.now() - started });
+          figure = { version, ...(result.manifest && { manifest: result.manifest }) };
+          log.info("figure.built", { version, ms: Date.now() - started });
         } else {
           // The last good drawing stays up; the error is shown beside it.
-          sketch = { version: sketch.version, error: result.error };
-          log.warn("sketch.build-failed", { version: sketch.version, error: result.error });
+          figure = { ...figure, error: result.error };
+          log.warn("figure.build-failed", { version: figure.version, error: result.error });
         }
-        broadcast({ type: "sketch", sketch });
+        broadcast({ type: "figure", figure });
       } while (again);
     })().finally(() => {
       building = null;
     });
     return building;
   };
-  await rebuildSketch();
+  await rebuildFigure();
 
   // The drawing as of a commit, for history: the commit's code written out and
-  // bundled like the live sketch, kept by content hash with it. A commit never
+  // bundled like the live figure, kept by content hash with it. A commit never
   // changes, so each is built once.
-  const sketchesAt = new Map<string, Promise<SketchState | null>>();
-  const sketchAt = (sha: string): Promise<SketchState | null> => {
-    let p = sketchesAt.get(sha);
+  const figuresAt = new Map<string, Promise<FigureState | null>>();
+  const figureAt = (sha: string): Promise<FigureState | null> => {
+    let p = figuresAt.get(sha);
     if (p === undefined) {
       p = (async () => {
         const into = localDir(dir, join("at", sha));
@@ -476,14 +507,14 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
         const result = await buildDrawing(join(into, drawingFile(medium)));
         rmSync(into, { recursive: true, force: true });
         if (!result.ok) {
-          log.warn("sketch.at-failed", { sha, error: result.error });
+          log.warn("figure.at-failed", { sha, error: result.error });
           return { version: "", error: result.error };
         }
         const version = result.version;
-        log.info("sketch.at", { sha: sha.slice(0, 7), version, ms: Date.now() - started });
-        return { version };
+        log.info("figure.at", { sha: sha.slice(0, 7), version, ms: Date.now() - started });
+        return { version, ...(result.manifest && { manifest: result.manifest }) };
       })();
-      sketchesAt.set(sha, p);
+      figuresAt.set(sha, p);
     }
     return p;
   };
@@ -549,14 +580,15 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
     lastInfo = JSON.stringify(info);
     broadcast({ type: "info", info });
   };
-  let sketchTimer: ReturnType<typeof setTimeout> | undefined;
+  let figureTimer: ReturnType<typeof setTimeout> | undefined;
   const watchers: FSWatcher[] = [
     watch(dir, (_event, name) => {
       if (name === JOURNAL_FILE) safely("watch", readNewEntries);
-      else if (name === "work.json") safely("watch", pushInfo);
-      else if (name !== null && (medium === "svg" ? name === drawingFile("svg") : name.endsWith("-tea.ts") && !name.startsWith("codapple-"))) {
-        clearTimeout(sketchTimer);
-        sketchTimer = setTimeout(() => void rebuildSketch(), 60);
+      else if (name === SVG_INFO) safely("watch", pushInfo);
+      else if (name !== null && (medium === "svg" ? name === drawingFile("svg") : name === FIGURE_FILE || name.endsWith("-tea.ts") || /\.(json|png|jpe?g|webp)$/i.test(name))) {
+        if (name === MANIFEST) safely("watch", pushInfo);
+        clearTimeout(figureTimer);
+        figureTimer = setTimeout(() => void rebuildFigure(), 60);
       }
     }),
   ];
@@ -565,7 +597,7 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
 
   // --- requests --------------------------------------------------------------
   const workId = createHash("sha256").update(dir).digest("hex").slice(0, 12);
-  const snapshot = (): WorkSnapshot => ({ id: workId, info: readInfo(dir), entries: readJournal(dir), history: history(dir), sketch, agent: agentStatus, studio: opts.studio });
+  const snapshot = (): WorkSnapshot => ({ id: workId, info: readInfo(dir), entries: readJournal(dir), history: history(dir), figure, agent: agentStatus, studio: opts.studio });
 
   const routes = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -577,13 +609,32 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
       if (out === undefined) throw new HttpError(503, `${path} is not built: ${client.errors().join("; ") || "building"}`);
       return send(res, 200, out, TYPES[extname(path)]);
     }
-    if (method === "GET" && path === "/sketch.js") {
-      const code = sketchCode(url.searchParams.get("v") ?? sketch.version);
-      if (code === null) throw new HttpError(404, `no sketch build ${url.searchParams.get("v") ?? ""}`);
+    if (method === "POST" && path === "/api/moment") {
+      const recording = await json<Recording>(req);
+      if (!figure.manifest || figure.error || recording.version !== figure.version) throw new HttpError(409, "The figure changed. Try again.");
+      try {
+        await keepMoment(dir, recording);
+      } catch (error) {
+        throw new HttpError(400, String(error));
+      }
+      await rebuildFigure();
+      return send(res, 200, { saved: recording.name });
+    }
+    if (method === "GET" && path === "/moment.png") {
+      const name = url.searchParams.get("name") ?? "";
+      const version = url.searchParams.get("v");
+      if (version !== figure.version || figure.error || !Object.hasOwn(figure.manifest?.moments ?? {}, name)) throw new HttpError(404, "No such moment in the current figure");
+      const png = await momentImage(dir, name);
+      if (version !== figure.version) throw new HttpError(409, "The figure changed");
+      return send(res, 200, png, "image/png");
+    }
+    if (method === "GET" && path === "/figure.js") {
+      const code = figureCode(url.searchParams.get("v") ?? figure.version);
+      if (code === null) throw new HttpError(404, `no figure build ${url.searchParams.get("v") ?? ""}`);
       return send(res, 200, code, "text/javascript");
     }
     if (method === "GET" && path === "/drawing.svg") {
-      const text = sketchSvg(url.searchParams.get("v") ?? sketch.version);
+      const text = figureSvg(url.searchParams.get("v") ?? figure.version);
       if (text === null) throw new HttpError(404, `no drawing ${url.searchParams.get("v") ?? ""}`);
       // The page shows it as an image, where nothing runs; opened on its own, nothing runs either.
       res.writeHead(200, { "content-type": "image/svg+xml", "cache-control": "no-store", "content-security-policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; sandbox" });
@@ -611,7 +662,7 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
       // The work as of a commit: its journal and drawing, for stepping through history.
       const sha = path.slice("/api/at/".length);
       if (!/^[0-9a-f]{4,40}$/.test(sha)) throw new HttpError(400, "not a commit");
-      return send(res, 200, { entries: journalAt(dir, sha), sketch: await sketchAt(sha) });
+      return send(res, 200, { entries: journalAt(dir, sha), figure: await figureAt(sha) });
     }
     if (method === "GET" && path.startsWith("/assets/")) {
       const file = normalize(join(dir, decodeURIComponent(path)));
@@ -630,6 +681,7 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
         parts: post.parts,
         marks: post.marks,
         ...(post.speech === undefined ? {} : { speech: post.speech }),
+        ...(post.moment && { moment: post.moment }),
         ...(post.view === undefined ? {} : { view: post.view }),
       }) as MessageEntry;
       const action = existing === undefined ? null : replyAction(existing.state);
@@ -724,7 +776,7 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
     askPage,
     close: async () => {
       clearInterval(poll);
-      clearTimeout(sketchTimer);
+      clearTimeout(figureTimer);
       for (const w of watchers) w.close();
       for (const c of clients) c.end();
       await agent.stop();
@@ -762,7 +814,7 @@ export async function serveCommand(argv: string[]): Promise<void> {
     },
   });
   const target = resolve(positionals[0] ?? ".");
-  if (v.init !== undefined && !existsSync(join(target, "work.json"))) {
+  if (v.init !== undefined && !isWork(target)) {
     const kind = kindOf(v.init);
     initWork(target, { kind: kind.id, title: "Untitled", intention: "", width: kind.size[0], height: kind.size[1] });
   }

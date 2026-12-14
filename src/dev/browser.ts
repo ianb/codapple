@@ -30,7 +30,7 @@ export async function open(url: string, opts: { width?: number; height?: number;
   return { browser, page, console: lines, close: () => browser.close() };
 }
 
-/** Wait until the app has its work and the sketch figure (if shown) has mounted. */
+/** Wait until the app has its work and the figure (if shown) has mounted. */
 export async function settled(page: Page, timeout = 15000): Promise<void> {
   await page.waitForFunction(
     () => {
@@ -39,7 +39,7 @@ export async function settled(page: Page, timeout = 15000): Promise<void> {
       const app = (window as unknown as { codapple?: { model: () => { work: unknown; layersShown: { render: boolean } } } }).codapple;
       if (app === undefined || app.model().work === null) return false;
       if (!app.model().layersShown.render) return true;
-      return document.querySelector(".sketch-host canvas, .sketch-host img") !== null || document.querySelector(".sketch-error") !== null;
+      return document.querySelector(".figure-layer:not(.incoming) canvas, .figure-layer:not(.incoming) img") !== null || document.querySelector(".figure-error") !== null;
     },
     undefined,
     { timeout },

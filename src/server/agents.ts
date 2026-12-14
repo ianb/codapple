@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 import type { Entry, Thread } from "../shared/journal.js";
 import { authorLine, lastAgent, openThreads, plainText, threads } from "../shared/journal.js";
 import { appendEntry, localDir, readInfo, readJournal, studioOf } from "../node/work.js";
+import { agentGuide } from "../node/figure.js";
 import { drawingFile, mediumOf } from "../shared/work.js";
 import type { Logger } from "./log.js";
 import type { AgentModel } from "../shared/protocol.js";
@@ -66,7 +67,7 @@ export function codapple(dir: string, args: string[]): Promise<{ code: number; o
 
 // --- mock ---------------------------------------------------------------------
 
-/** One step of a scripted agent: a codapple command, or a sketch rewrite. */
+/** One step of a scripted agent: a codapple command, or a figure rewrite. */
 export type MockStep =
   | { claim: true }
   | { progress: string }
@@ -74,27 +75,27 @@ export type MockStep =
   | { ask: string }
   | { done: string }
   | { decline: string }
-  | { sketch: (current: string, t: Thread) => string };
+  | { figure: (current: string, t: Thread) => string };
 
 export type MockOptions = {
   /** Wait between steps, ms. Default 250, so a person watching sees each one. */
   delayMs?: number;
-  /** The steps for a thread. Default: claim, progress, caption the sketch with the request, done. */
+  /** The steps for a thread. Default: claim, progress, caption the figure with the request, done. */
   script?: (t: Thread) => MockStep[];
 };
 
 const CAPTION_START = "// codapple-mock-caption:start";
 const CAPTION_END = "// codapple-mock-caption:end";
 
-/** The default mock's sketch change: a caption line naming the latest request, drawn at the bottom. */
-export function captionSketch(current: string, text: string): string {
+/** The default mock's figure change: a caption line naming the latest request, drawn at the bottom. */
+export function captionFigure(current: string, text: string): string {
   const caption = JSON.stringify(`mock agent: ${text}`.slice(0, 120));
   const block = `${CAPTION_START}\nexport const MOCK_CAPTION: string = ${caption};\n${CAPTION_END}`;
   let next = current.includes(CAPTION_START) ? current.replace(new RegExp(`${CAPTION_START}[\\s\\S]*?${CAPTION_END}`), block) : `${current}\n${block}\n`;
   if (!next.includes("...labels, caption]")) {
-    // Draw it: the starter's draw ends `return [v.background(...), ...layers, ...labels];`.
+    // Draw it: the starter's draw ends `return [d.background(...), ...layers, ...labels];`.
     next = next
-      .replace("  return [v.background(", '  const caption = v.text(MOCK_CAPTION, { x: 16, y: canvas.height - 16 }, { size: 16, fill: "#5a1d1d", valign: "bottom" });\n  return [v.background(')
+      .replace("  return [d.background(", '  const caption = d.text(MOCK_CAPTION, { x: 16, y: size.height - 16 }, { fontSize: 16, fill: "#5a1d1d", valign: "bottom" });\n  return [d.background(')
       .replace("...labels];", "...labels, caption];");
   }
   return next;
@@ -113,14 +114,14 @@ function captionText(t: Thread): string {
   const last = [...t.messages].reverse().find((m) => m.by === "person");
   return last === undefined ? t.title : plainText(last);
 }
-const captionStep = (current: string, t: Thread): string => captionSketch(current, captionText(t));
+const captionStep = (current: string, t: Thread): string => captionFigure(current, captionText(t));
 
 export function defaultMockScript(t: Thread): MockStep[] {
   const text = captionText(t);
   return [
     { claim: true },
     { progress: `reading "${text.slice(0, 40)}"` },
-    { sketch: captionStep },
+    { figure: captionStep },
     { done: `captioned the picture with "${text.slice(0, 60)}"` },
   ];
 }
@@ -146,12 +147,12 @@ function mockAgent(ctx: AgentContext): AgentAdapter {
       else if ("done" in step) args = ["done", t.id, step.done];
       else if ("decline" in step) args = ["decline", t.id, step.decline];
       else {
-        // The drawing's own file: a sketch, or an SVG (where the default caption step writes SVG).
+        // The drawing's own file: a figure, or an SVG (where the default caption step writes SVG).
         const medium = mediumOf(readInfo(ctx.dir));
         const path = join(ctx.dir, drawingFile(medium));
         const current = existsSync(path) ? readFileSync(path, "utf8") : "";
-        writeFileSync(path, medium === "svg" && step.sketch === captionStep ? captionSvg(current, captionText(t)) : step.sketch(current, t));
-        ctx.log.stream("agent", [{ at: new Date().toISOString(), adapter: "mock", thread: t.id, step: "sketch" }]);
+        writeFileSync(path, medium === "svg" && step.figure === captionStep ? captionSvg(current, captionText(t)) : step.figure(current, t));
+        ctx.log.stream("agent", [{ at: new Date().toISOString(), adapter: "mock", thread: t.id, step: "figure" }]);
         continue;
       }
       const r = await codapple(ctx.dir, args);
@@ -186,9 +187,9 @@ export function drawingPrompt(dir: string): string {
   const medium = mediumOf(readInfo(dir));
   const how = readFileSync(fileURLToPath(new URL(`./agent-prompt-${medium}.md`, import.meta.url)), "utf8").trim();
   return readFileSync(PROMPT, "utf8")
-    .replaceAll("{{MEDIUM}}", medium === "svg" ? "a static SVG" : "a dapple sketch")
+    .replaceAll("{{MEDIUM}}", medium === "svg" ? "a static SVG" : "a dapple figure")
     .replaceAll("{{FILE}}", `\`${drawingFile(medium)}\``)
-    .replaceAll("{{DRAWING}}", how);
+    .replaceAll("{{DRAWING}}", () => how.replace("{{GUIDE}}", () => agentGuide()));
 }
 export const STUDIO_PROMPT = fileURLToPath(new URL("./studio-prompt.md", import.meta.url));
 
