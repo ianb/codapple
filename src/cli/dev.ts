@@ -24,7 +24,12 @@ export const DEV_USAGE = `usage: codapple dev <tool> [options]
                                         fold a page session's logged msgs through update, in Node; prints the Model,
                                         or with --out shows it in a headless page and screenshots it
   sessions [--work dir]                 page sessions in client.jsonl, with their sizes
-  demo <dir> [--intention text]         a work with sample paint and a first request (an archipelago)`;
+  demo <dir> [--intention text]         a work with sample paint and a first request (an archipelago)
+  record <storyboard.json> --out <dir> [--agent codex] [--size WxH]
+                                        act a storyboard (src/dev/record.ts) as the person on a new work in <dir>/work,
+                                        with a real agent, keeping every frame the page paints in <dir>/frames
+  film <dir> [--width 1280]             cut a recording into film.mp4 and poster.jpg: the person's parts
+                                        at their own pace, each wait for the agent in a few seconds`;
 
 const ROOT = resolve(new URL("../../", import.meta.url).pathname);
 // Leave the developer's pre-migration work alone while keeping pnpm dev usable.
@@ -88,6 +93,7 @@ export async function dev(argv: string[]): Promise<void> {
       out: { type: "string" },
       script: { type: "string" },
       size: { type: "string" },
+      width: { type: "string" },
       audio: { type: "string" },
       agent: { type: "string" },
       port: { type: "string" },
@@ -118,6 +124,36 @@ export async function dev(argv: string[]): Promise<void> {
       }
       const { serveCommand } = await import("../server/main.js");
       return serveCommand([target, "--dev", "--agent", v.agent ?? "external", ...(v.port === undefined ? [] : ["--port", v.port])]);
+    }
+    case "record": {
+      const { open, settled } = await import("../dev/browser.js");
+      const { record } = await import("../dev/record.js");
+      const { serve } = await import("../server/main.js");
+      const script = positionals[0];
+      if (script === undefined || v.out === undefined) throw new UsageError("expected a storyboard and --out <dir>");
+      const board = JSON.parse(readFileSync(script, "utf8")) as import("../dev/record.js").Storyboard;
+      const out = resolve(v.out);
+      const [w, h] = (v.size ?? "1280x800").split("x").map(Number);
+      const workDir = initWork(join(out, "work"), { kind: board.kind, title: board.title, intention: "", width: board.width, height: board.height });
+      const server = await serve({ work: workDir, port: 0, agent: (v.agent ?? "codex") as import("../server/agents.js").AgentName, dev: false, quiet: true, ...(v.agent === "mock" ? { mock: { delayMs: 6000 } } : {}) });
+      const opened = await open(server.url, { width: w ?? 1280, height: h ?? 800 });
+      try {
+        await settled(opened.page);
+        const timeline = await record(opened.page, board, out);
+        console.log(`${timeline.frames.length} frames, ${timeline.waits.length} waits: ${out}`);
+      } finally {
+        await opened.close();
+        await server.close();
+      }
+      return;
+    }
+    case "film": {
+      const { film } = await import("../dev/record.js");
+      const target = positionals[0];
+      if (target === undefined) throw new UsageError("expected a recording's folder");
+      const made = film(resolve(target), { width: Number(v.width ?? 1280), hold: 1.1, wait: 4, end: 3 });
+      console.log(`${made.seconds.toFixed(1)} s\n${made.files.join("\n")}`);
+      return;
     }
     case "shot": {
       const { open, settled } = await import("../dev/browser.js");
