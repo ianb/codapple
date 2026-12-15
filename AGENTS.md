@@ -28,6 +28,7 @@ Commands run from this repository's root. Node 24, pnpm, and a dapple clone at
   show the result in a headless page: the exact state, re-rendered.
 - Server, page and agent logs: `codapple dev logs server|client|agent`.
 - `codapple dev demo <dir>` makes a work whose first message holds sample paint, and a request.
+- `codapple dev site-title` builds the site page's title from the figure in `src/site/title/`: `site/title.js` (the figure with dapple's browser runtime) and `site/title.png` (its still, shown until the figure draws and where WebGPU is missing). Run it after changing the figure or updating dapple. The still needs a GPU adapter.
 - `codapple dev record <storyboard.json> --out <dir>` acts a storyboard (`src/dev/storyboards/`) as the person in a headless page, with a real agent, and keeps every frame; `codapple dev film <dir>` cuts them into `film.mp4` and `poster.jpg`, with each wait for the agent shown in a few seconds. The film on the site (`site/film.mp4`) is `revolution.json`; every recording is a new agent run, so no two are the same. Needs ffmpeg.
 
 The work itself is a figure directory. Keep the manifest, entry and sibling

@@ -28,6 +28,7 @@ export const DEV_USAGE = `usage: codapple dev <tool> [options]
   record <storyboard.json> --out <dir> [--agent codex] [--size WxH]
                                         act a storyboard (src/dev/record.ts) as the person on a new work in <dir>/work,
                                         with a real agent, keeping every frame the page paints in <dir>/frames
+  site-title                            build site/title.js and site/title.png from src/site/title (the page's title)
   film <dir> [--width 1280]             cut a recording into film.mp4 and poster.jpg: the person's parts
                                         at their own pace, each wait for the agent in a few seconds`;
 
@@ -145,6 +146,11 @@ export async function dev(argv: string[]): Promise<void> {
         await opened.close();
         await server.close();
       }
+      return;
+    }
+    case "site-title": {
+      const { buildSiteTitle } = await import("../dev/site-title.js");
+      console.log((await buildSiteTitle()).join("\n"));
       return;
     }
     case "film": {

@@ -8,7 +8,16 @@
   body { margin: 0; font: 18px/1.55 Georgia, serif; color: #263047; background: #f6efe0; }
   main { max-width: 60rem; margin: 0 auto; padding: 3.5rem 1.5rem 5rem; }
   .text { max-width: 36rem; }
-  h1 { font-size: 2.4rem; margin: 0 0 .6rem; }
+  h1 { margin: 0 0 .6rem; line-height: 0; }
+  /* The title is the word written by src/site/title/figure.ts: its still until the live figure has drawn, then the figure. The text is for screen readers. */
+  .title-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* One column the width of the box: an auto column would grow to the still's natural width. */
+  .title { display: inline-grid; grid-template-columns: minmax(0, 1fr); width: min(640px, 100%); margin-left: -8px; }
+  .title > * { grid-area: 1 / 1; }
+  .title-still { display: block; width: 100%; height: auto; border: 0; }
+  /* The page does not load dapple's figure.css, so the canvas takes its box from here; without a width it would be as wide as its backing store. */
+  #title-figure .dapple-canvas { display: block; width: 100%; height: auto; border-radius: 0; background: transparent; }
+  body.title-drawn .title-still { visibility: hidden; }
   h2 { font-size: 1.35rem; margin: 3rem 0 .5rem; }
   a { color: #8a4b12; }
   video { display: block; width: 100%; height: auto; margin: 2rem 0 .6rem; border: 1px solid #cfc4ab; border-radius: 8px; background: #fff; }
@@ -21,7 +30,7 @@
 <body>
 <main>
   <div class="text">
-    <h1>Codapple</h1>
+    <h1><span class="title-text">Codapple</span><span class="title" aria-hidden="true"><img class="title-still" src="title.png" alt="" width="500" height="178"><span id="title-figure"></span></span></h1>
     <p>Make a picture by talking it through. You talk or type, painting rough
     shapes and pointing at places on a canvas; an agent draws the picture with
     <a href="https://dappledraw.dev/">dapple</a>, looks at what it drew, and
@@ -71,5 +80,6 @@ Codapple's README covers the rest, including optional local speech recognition f
     });
   }
 </script>
+<script type="module" src="title.js"></script>
 </body>
 </html>

@@ -1,0 +1,25 @@
+{
+  "title": "Codapple title",
+  "description": "The word codapple, each letter one step further through an editing session.",
+  "presentation": {
+    "panel": false
+  },
+  "moments": {
+    "done": {
+      "at": 250
+    }
+  },
+  "preview": "done",
+  "inputVersion": 1,
+  "accepts": {
+    "time": "always"
+  },
+  "size": {
+    "width": 500,
+    "height": 178
+  },
+  "images": [],
+  "sound": false,
+  "summary": false,
+  "digest": "7ad258963e69befa35d0cc319f0a7e001b46ee29746bda615fb3cefd2cd06930"
+}
