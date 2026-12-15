@@ -4,12 +4,13 @@
 // at it; Save preset keeps the state now. Time plays and pauses, restarts, and
 // scrubs: back through what was recorded, and forward past it by playing time
 // on with no inputs. The sidebar is narrow, so each section is stacked rows of
-// fixed height: nothing moves as the tick, a label or a notice changes, and a
+// fixed height: nothing moves as the time, a label or a notice changes, and a
 // long name is cut short with its whole text in a title.
 import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Manifest } from "@ianb/dapple/headless";
 import type { SeenView } from "../../shared/journal.js";
+import { timeReading } from "../../shared/clock.js";
 import { at } from "../base.js";
 import type { Msg } from "./model.js";
 import { getLive, presetNow, presetOf, savedAs, useFigureInfo, useLive } from "./live.js";
@@ -98,8 +99,9 @@ function TimeBar({ status }: { status: string }): JSX.Element {
         onBlur={() => setHeld(null)}
         onInput={(e) => seek(Number(e.currentTarget.value))}
       />
-      <span class="ticks" title={`tick ${s.tick}; the furthest reached is ${s.furthest}`}>
-        tick <b>{s.tick}</b> / {s.furthest}
+      {/* A clock, not a count of ticks: a looping figure has no last tick, and a clock changes once a second. The ticks are in the title and the data. */}
+      <span class="clock" data-tick={s.tick} data-furthest={s.furthest} title={`tick ${s.tick}; the furthest reached is ${s.furthest}`}>
+        {timeReading(s)}
       </span>
       {/* Asleep until a tick, or at rest: its own line, there whether or not it says anything. */}
       <span class="line status" role="status" title={status}>

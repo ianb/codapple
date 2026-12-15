@@ -241,9 +241,8 @@ button { font: inherit; color: inherit; }
 .figure-controls .restart { flex: none; width: 32px; padding: 0; }
 .figure-controls .scrub { display: block; width: calc(100% - 8px); height: 18px; margin: 2px 4px 0; box-sizing: border-box; }
 /* One line each, of fixed height, there whether or not it says anything; long text is cut short (its title has it all). */
-.figure-controls .line, .figure-controls .ticks { display: block; height: 16px; line-height: 16px; margin: 0 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
-.figure-controls .ticks { font-variant-numeric: tabular-nums; }
-.figure-controls .ticks b { color: var(--ink); font-weight: 600; }
+.figure-controls .line, .figure-controls .clock { display: block; height: 16px; line-height: 16px; margin: 0 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+.figure-controls .clock { font-variant-numeric: tabular-nums; color: var(--ink); font-weight: 600; }
 .figure-controls select, .figure-controls .preset-name { display: block; width: calc(100% - 8px); margin: 0 4px; }
 .figure-controls select { text-overflow: ellipsis; padding-right: 2px; }
 .figure-controls .preset-save { flex: 1 1 0; }

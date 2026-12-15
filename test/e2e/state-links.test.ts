@@ -134,7 +134,7 @@ test("the agent's reply shows its state links as buttons; clicking one starts th
   await links.first().click();
   await until(page, "f.tick === 120 && f.paused && f.params.winds === true && f.params.speed === 3 && f.preset === null");
   // The sidebar is of that state.
-  await page.locator(".time-bar .ticks").filter({ hasText: "tick 120 / 120" }).waitFor();
+  await page.locator('.time-bar .clock[data-tick="120"][data-furthest="120"]').waitFor();
   assert.equal(await page.locator("[data-param=winds]").isChecked(), true);
   assert.equal(await page.locator(".param-value").first().textContent(), "3");
   assert.equal(await places(), before, "starting at a state moves nothing");

@@ -111,7 +111,7 @@ test("time: the bar plays, pauses and restarts; space toggles; nothing moves as 
   // The figure's controls are sections of the sidebar; nothing is laid over the drawing.
   assert.equal(await page.locator(".stage .figure-controls, .stage [data-time], .stage [data-presets]").count(), 0);
   assert.equal(await page.locator(".toolbar [data-time], .toolbar [data-presets], .toolbar [data-figure-info], .toolbar [data-params]").count(), 4);
-  const slots = async (): Promise<string> => JSON.stringify(await Promise.all([".toolbar", ".toolbar [data-time]", ".time-bar .play", ".time-bar .restart", ".time-bar .scrub", ".time-bar .ticks", ".toolbar [data-presets]", ".presets select", ".preset-save", ".toolbar [data-figure-info]", ".toolbar [data-params]", ".stage"].map((s) => box(page, s))));
+  const slots = async (): Promise<string> => JSON.stringify(await Promise.all([".toolbar", ".toolbar [data-time]", ".time-bar .play", ".time-bar .restart", ".time-bar .scrub", ".time-bar .clock", ".toolbar [data-presets]", ".presets select", ".preset-save", ".toolbar [data-figure-info]", ".toolbar [data-params]", ".stage"].map((s) => box(page, s))));
   const playing = await slots();
   await shot(page, "presets-1-playing");
   await page.locator(".time-bar .play").click();
@@ -180,7 +180,7 @@ test("the scrubber goes back through what happened and forward past it; dragging
   await seek(30);
   await until(page, "f.tick === 30");
   assert.equal((await live(page)).furthest, furthest, "going back keeps what was recorded");
-  await page.locator(".time-bar .ticks").filter({ hasText: `tick 30 / ${furthest}` }).waitFor();
+  await page.locator(`.time-bar .clock[data-tick="30"][data-furthest="${furthest}"]`).filter({ hasText: /^0:00 \/ 0:0\d$/ }).waitFor();
   // Past the furthest tick: time is played on, with no inputs.
   await seek(furthest + 100);
   await until(page, `f.tick === ${furthest + 100} && f.furthest === ${furthest + 100} && f.paused`);
