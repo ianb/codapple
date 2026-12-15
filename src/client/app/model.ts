@@ -2,7 +2,7 @@
 // shows is a function of the Model, and the Model changes only by `update`
 // folding a Msg. So a page's state can be dumped, replayed from its message
 // log, and rendered exactly (`codapple dev state`, `dev replay`).
-import type { Entry, Mark, Part, Shape, Vec2 } from "../../shared/journal.js";
+import type { Entry, Mark, ParamValues, Part, Shape, Vec2 } from "../../shared/journal.js";
 import { CHAT_THREAD } from "../../shared/journal.js";
 import type { Kind } from "../../shared/kinds.js";
 import type { ServerEvent, FigureState, TranscribeResult, WorkSnapshot } from "../../shared/protocol.js";
@@ -19,6 +19,12 @@ export type Tool =
   | { mode: "pan" };
 
 export type View = { x: number; y: number; scale: number };
+
+/** Where the live figure starts instead of its first image: a preset (a manifest moment), or the state a message was sent on. */
+export type Start = { preset: string } | { message: string };
+
+/** The figure's tick and params when a mark's gesture began, while it was playing (live.ts `playingNow`). */
+export type Playing = { tick: number; params: ParamValues };
 
 /** A composer segment: words being typed, a mark placed while composing, or the end of a mark's span (from talking). */
 export type Segment = { text: string } | { mark: string } | { end: string };
@@ -53,8 +59,8 @@ export type Composer = {
 /** A drag in progress on the canvas. */
 export type Gesture =
   /** `t` is when the stroke began (page clock): while talking it places the stroke among the words. */
-  | { kind: "paint"; stroke: Stroke; layer: string; t: number }
-  | { kind: "mark"; shape: MarkShape; points: Vec2[]; t: number }
+  | { kind: "paint"; stroke: Stroke; layer: string; t: number; playing?: Playing }
+  | { kind: "mark"; shape: MarkShape; points: Vec2[]; t: number; playing?: Playing }
   /** `from` is in screen pixels: a pan moves the view by the pointer's screen travel. */
   | { kind: "pan"; from: Vec2; view: View };
 
@@ -92,10 +98,14 @@ export type Model = {
   composer: Composer;
   /** The work this page's kept state belongs to (WorkSnapshot.id). */
   workId: string | null;
-  /** Requested moment. The last successful mount tells us what is actually visible. */
-  moment: string | null;
+  /** Where the live figure was last asked to start: a preset, a message's state, or (null) its own first image. */
+  start: Start | null;
+  /** Counts those requests: asking for the same start again mounts the figure again. */
+  startGen: number;
+  /** A start asked of a build the page does not have yet (a preset just saved makes a new build): taken up when that build arrives. */
+  pendingStart: { start: Start; version: string } | null;
   /** What the figure host last reported: the version it mounted, or why it failed. */
-  figureRun: { moment?: string; version: string; ok: boolean; error?: string } | null;
+  figureRun: { version: string; ok: boolean; error?: string } | null;
   /** The side panel: the threads, or the general chat. */
   panel: "threads" | "chat";
   /** The thread whose marks are shown on the canvas and whose messages the panel shows. */
@@ -112,7 +122,7 @@ export type Model = {
    */
   markToggles: Record<string, boolean>;
   /** A label being written at a point; done, it is a label mark in the message. */
-  labelDraft: { at: Vec2; text: string } | null;
+  labelDraft: { at: Vec2; text: string; playing?: Playing } | null;
   toast: string | null;
   /** Requests in flight, by id, and what to do with the answer. */
   pending: Record<string, PendingKind>;
@@ -139,7 +149,8 @@ export type Msg =
   | { type: "server"; event: ServerEvent }
   | { type: "connection"; state: "live" | "lost" }
   /** x, y are screen pixels from the stage's top left; update turns them into work units with the model's view. */
-  | { type: "pointer"; phase: "down" | "move" | "up" | "leave"; x: number; y: number; t: number; button?: number; shift?: boolean }
+  /** `playing`, on a press: the live figure's tick and params then, when it has time and is not paused. */
+  | { type: "pointer"; phase: "down" | "move" | "up" | "leave"; x: number; y: number; t: number; button?: number; shift?: boolean; playing?: Playing }
   | { type: "wheel"; x: number; y: number; dy: number; zoom: boolean; dx: number }
   | { type: "tool"; tool: Tool }
   | { type: "size"; layer: string; size: number }
@@ -161,8 +172,11 @@ export type Msg =
   | { type: "showMark"; mark: string; shape: Shape }
   | { type: "flashEnd"; mark: string }
   | { type: "composeCaret"; index: number; offset: number }
-  | { type: "moment"; name: string | null }
-  | { type: "figureRun"; moment?: string; version: string; ok: boolean; error?: string }
+  /** Start the live figure at a preset or a message's state (null: afresh). `failed`: the host could not start there, and says why. */
+  /** `version`: the figure build the start is for, when it may not have arrived yet. */
+  /** `gen`, with `failed`: the request (`startGen`) that failed. */
+  | { type: "start"; start: Start | null; failed?: string; version?: string; gen?: number }
+  | { type: "figureRun"; version: string; ok: boolean; error?: string }
   /** accept a done thread; close any thread the person no longer wants. */
   | { type: "accept"; thread: string; action?: "close" }
   | { type: "voiceStart"; t: number }
@@ -223,7 +237,9 @@ export function initModel(flags: Flags): Model {
     composer: EMPTY_COMPOSER,
     panel: "chat",
     workId: null,
-    moment: null,
+    start: null,
+    startGen: 0,
+    pendingStart: null,
     figureRun: null,
     focus: CHAT_THREAD,
     past: null,

@@ -109,3 +109,15 @@ test("a span's end is {/n}: numbered by [n] before its mark, or by the marks' or
   assert.equal(formatMessage(r, { numbers: new Map([["k1", 4], ["k2", 5]]) }), "make [4]{point 1,1} the river [5]{path 0,0 9,9} wider down to the sea{/5}");
   assert.deepEqual(parse(formatMessage(r)), r);
 });
+
+test("a mark made while the figure played carries its tick through markup, both ways", () => {
+  let n = 0;
+  const { parts, marks } = parseMarkup("here {point 300,200 @240} and {path 1,2 3,4 @7}, call it {label 5,6 @12 Varrow Bay} not {label 5,6 Varrow}", () => `k${++n}`);
+  assert.deepEqual(marks.map((k) => k.tick), [240, 7, 12, undefined]);
+  assert.deepEqual(marks[0]!.shape, { kind: "point", at: [300, 200] });
+  assert.deepEqual(marks[2]!.shape, { kind: "label", at: [5, 6], text: "Varrow Bay" });
+  assert.equal(formatMessage({ parts, marks }), "here {point 300,200 @240} and {path 1,2 3,4 @7}, call it {label 5,6 @12 Varrow Bay} not {label 5,6 Varrow}");
+  // A long path is shortened; its tick still shows.
+  const long = { id: "p", tick: 9, shape: { kind: "path" as const, points: Array.from({ length: 8 }, (_, i): [number, number] => [i, i]) } };
+  assert.match(formatMessage({ parts: [{ mark: "p" }], marks: [long] }), /^\{path of 8 points, .* @9\}$/);
+});

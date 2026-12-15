@@ -217,3 +217,49 @@ button { font: inherit; color: inherit; }
 .figure-controls .dapple-params { margin-top: 4px; }
 .figure-controls .dapple-param-name { color: var(--ink); }
 .figure-layer.incoming { pointer-events: none; }
+
+/* The toolbar: the tools keep their place; the figure's parameters take what height is left and scroll there. */
+.toolbar { min-height: 0; }
+.toolbar > .group { flex: none; }
+.toolbar > .group.params { flex: 1 1 0; min-height: 120px; border-top: 1px solid var(--line); padding-top: 10px; }
+.params-list { flex: 1 1 0; min-height: 0; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; gap: 8px; padding: 0 4px 6px; scrollbar-gutter: stable; }
+.param { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--ink); min-width: 0; flex: none; }
+.param.check-row { flex-direction: row; align-items: center; gap: 6px; height: 22px; }
+.param-head { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.param-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.param-head .param-name, .check-row .param-name { flex: 1 1 0; }
+/* A fixed width, right-aligned in tabular figures: a changing value moves nothing. */
+.param-value { flex: none; width: 6ch; text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); overflow: hidden; }
+.param input[type="range"], .param select, .param input[type="text"] { width: 100%; box-sizing: border-box; margin: 0; font: inherit; }
+.param select, .param input[type="text"], .param input[type="number"], .param textarea { width: 100%; box-sizing: border-box; margin: 0; font: inherit; border: 1px solid var(--line); border-radius: 5px; background: white; padding: 2px 4px; height: 24px; }
+.param textarea { height: 58px; resize: none; }
+.param-press { flex: none; height: 26px; border: 1px solid var(--line); border-radius: 6px; background: white; font: inherit; font-size: 12px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.param-press:hover { background: #f0ebe3; }
+.param-press:disabled, .param input:disabled, .param select:disabled { opacity: 0.45; cursor: default; }
+
+/* By the drawing: presets, the time bar, one line of state. Every part has a fixed slot. */
+.figure-controls { flex-direction: column; flex-wrap: nowrap; align-items: stretch; width: 424px; max-width: 92%; box-sizing: border-box; overflow: hidden; max-height: none; }
+.figure-controls .presets, .figure-controls .time-bar { display: flex; align-items: center; gap: 6px; height: 28px; min-width: 0; }
+/* (A fieldset, so the whole bar is dimmed and inert until the figure runs; it keeps its place meanwhile.) */
+.figure-controls fieldset.time-bar { border: none; margin: 0; padding: 0; min-inline-size: 0; }
+.figure-controls fieldset.time-bar:disabled { opacity: 0.45; }
+.figure-controls .presets select { flex: none; width: 128px; }
+.figure-controls .preset-delete { flex: none; width: 62px; }
+.figure-controls .preset-name { flex: 1 1 0; min-width: 0; height: 26px; box-sizing: border-box; border: 1px solid var(--line); border-radius: 5px; padding: 2px 6px; font: inherit; }
+.figure-controls .preset-save { flex: none; width: 88px; }
+.figure-controls button:disabled { opacity: 0.45; cursor: default; }
+.figure-controls .play { flex: none; width: 76px; text-align: left; }
+.figure-controls .restart { flex: none; width: 30px; }
+.figure-controls .scrub { flex: 1 1 0; min-width: 0; margin: 0; }
+/* The tick in tabular figures, in a slot wide enough for six digits each side. */
+.figure-controls .ticks { flex: none; width: 17ch; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; color: var(--muted); }
+.figure-controls .ticks b { color: var(--ink); font-weight: 600; }
+.figure-controls .info, .figure-controls .notice { display: flex; gap: 8px; height: 16px; line-height: 16px; min-width: 0; white-space: nowrap; overflow: hidden; color: var(--muted); }
+.figure-controls .info > * { overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0; }
+/* A notice takes the place of the state line while it is up (click to dismiss), so nothing above moves. */
+.figure-controls .notice { display: block; position: absolute; left: 8px; right: 8px; bottom: 6px; background: var(--panel); text-overflow: ellipsis; color: #a5550b; cursor: pointer; }
+.figure-controls .notice:empty { display: none; }
+
+/* On a message: the figure's state when it was sent. Click to return the figure there. */
+.figure-tag { display: inline-block; max-width: 250px; margin-left: 6px; padding: 0 6px; border: none; border-radius: 8px; background: #e7f5ff; color: #1864ab; font: inherit; font-size: 11px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; cursor: pointer; }
+.figure-tag:hover { background: #d0ebff; }

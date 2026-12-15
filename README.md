@@ -37,11 +37,15 @@ without a GPU. Add `--moment start` to export a named moment. Check for
 [omissions and visual differences](https://github.com/ianb/dapple/blob/main/docs/svg.md#renderer-coverage).
 Choose `--medium svg` to edit `drawing.svg` itself as the source.
 
-Use the hand tool for figure input. Choose a moment to see its snapshot,
-or Live figure to start again. Keep moment records inputs for the current
-state on figures with a fixed logical size. In the work, `codapple render`
+Use the hand tool for figure input. A figure's parameters are in the sidebar.
+A figure with time has a time bar by the drawing: play, pause (space),
+restart and a scrubber. A preset is a named state (a moment in `dapple.json`):
+choose one to start the figure live at it, or Save preset to keep the state
+on show. Each message keeps the figure's state when it was sent, and its tag
+brings the figure back to it. In the work, `codapple render`
 refreshes the manifest and renders the preview. Try `codapple render --moment
-start`, or `codapple render --inputs tour.json` for a sequence. For timed
+start`, `codapple render --message <id>` for the state a message was sent on,
+or `codapple render --inputs tour.json` for a sequence. For timed
 figures, `--ticks 41` includes tick 40. Rendering Dapple PNGs needs a GPU
 adapter. See [the design](DESIGN.md) for the recording limits and formats.
 

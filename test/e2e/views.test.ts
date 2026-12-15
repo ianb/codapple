@@ -59,9 +59,10 @@ type View = { x: number; y: number; scale: number };
 
 let served: Served;
 let opened: Opened;
+let work: string;
 
 before(async () => {
-  const work = join(mkdtempSync(join(tmpdir(), "codapple-views-")), "work");
+  work = join(mkdtempSync(join(tmpdir(), "codapple-views-")), "work");
   initWork(work, { kind: "map", title: "Views", intention: "", width: 600, height: 900 });
   writeFileSync(join(work, "figure.ts"), FIGURE);
   refreshManifest(work);
@@ -128,4 +129,41 @@ test("a drawing that draws the view stays put when a pan or zoom is pushed past 
   // At rest the slide has let go and the figure has the view.
   const slide = await page.evaluate(() => (document.querySelectorAll(".figure-layer.draws-view:not(.incoming) .figure-fig")[1] as HTMLElement).style.transform);
   assert.equal(slide, "");
+});
+
+test("a preset of a drawing that draws the view keeps the view, and choosing it brings the editor's view there", async () => {
+  const { page } = opened;
+  const { manifestAt } = await import("../../src/node/figure.js");
+  const { readJournal } = await import("../../src/node/work.js");
+  const { viewFromParam } = await import("../../src/shared/journal.js");
+  const view = (): Promise<View> => page.evaluate(() => (window as unknown as { codapple: { model: () => { view: View } } }).codapple.model().view);
+  const preset = (name: string | null): Promise<unknown> => page.waitForFunction((n) => (window as unknown as { codapple: { figure: () => { preset: string | null } | null } }).codapple.figure()?.preset === n, name);
+  // Its only param is the view, which the editor owns: nothing for the sidebar, so no Parameters section.
+  assert.equal(await page.locator(".toolbar [data-params]").count(), 0);
+  assert.equal(await page.locator(".figure-controls [data-time]").count(), 0, "no time, no time bar");
+  const saved = await view();
+  await page.locator(".preset-name").fill("Corner");
+  await page.locator(".preset-save").click();
+  await preset("Corner");
+  const recipe = manifestAt(work).moments!["Corner"]!;
+  assert.equal(recipe.inputs, undefined, "the view is the whole state: no inputs file");
+  const kept = viewFromParam(recipe.params?.["view"]) ?? assert.fail("no view in the preset");
+  assert.ok(Math.abs(kept.scale - saved.scale) < 0.001 && Math.abs(kept.x - saved.x) < 1 && Math.abs(kept.y - saved.y) < 1, `the preset's view ${JSON.stringify(kept)} is the view saved ${JSON.stringify(saved)}`);
+  // Away, then back by the preset.
+  await page.evaluate(() => (window as unknown as { codapple: { dispatch: (m: unknown) => void } }).codapple.dispatch({ type: "viewReset" }));
+  await page.waitForTimeout(450);
+  assert.notEqual((await view()).scale, saved.scale);
+  await page.getByLabel("Preset", { exact: true }).selectOption("Corner");
+  await preset("Corner");
+  const back = await view();
+  assert.ok(Math.abs(back.scale - saved.scale) < 0.001 && Math.abs(back.x - saved.x) < 1 && Math.abs(back.y - saved.y) < 1, `the view ${JSON.stringify(back)} is back at ${JSON.stringify(saved)}`);
+  // A message's state leaves the view out of the params (the message's own view has it).
+  await page.locator("[data-segment='0']").click();
+  await page.keyboard.type("this corner");
+  await page.keyboard.press("Enter");
+  await page.locator(".chat .message.by-person .figure-tag").waitFor();
+  const message = readJournal(work).findLast((e) => e.type === "message");
+  assert.deepEqual(message?.figure?.params, {});
+  assert.equal(message?.figure?.preset, "Corner");
+  assert.ok(message?.view !== undefined);
 });

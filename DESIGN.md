@@ -19,13 +19,14 @@ shares the enclosing studio's.
 my-map/
   figure.ts          Dapple entry module, with sibling *-tea.ts helpers and images
   dapple.json        manifest, including hosts.codapple
-  tour-inputs.json   example sibling recording, referenced by a moment
+  tour-inputs.json   example sibling recording, referenced by a preset (a moment)
   journal.jsonl      append-only conversation
-  assets/            images and audio posted into the conversation
+  assets/            images and audio posted into the conversation, and under
+                     inputs/ the recorded inputs of the states messages were sent on
   .codapple/         ignored logs, bundles, render output and local sessions
 ```
 
-The author owns title, description, moments, preview and renderer preferences.
+The author owns title, description, moments (the presets), preview and renderer preferences.
 Codapple stores kind, original intention and previous studio paths (`formerly`)
 under `hosts.codapple`. The intention stays in the person's words even when
 the description changes. The entry exports logical `size`. Dapple generates
@@ -153,33 +154,132 @@ cost came from dapple's clipped groups (`opacity="0.9999"` with a
 `clip-path`) around large parts of the map, and any change of transform on
 the page paid it. A figure on the GPU is a canvas already and has no still.
 
-### Mounts and moments
+### Mounts, presets, time and state
+
+The owner asked for this on 14 December 2026:
+
+> "OK, in codapple I want to add the notion of preset inputs. These are a
+> set of inputs, including being able to set time and stuff, and a label for
+> that. Also I'd like to be able to pause and start time (for figures that
+> use time) in the drawing. And when commenting it should indicate the
+> inputs, either generally, or add them to the point (e.g. if not paused, the
+> point added is also the time and other inputs at the moment it is added).
+> We should also probably make parameters exposed in some fashion."
+
+and, the same day: "if there's time, then there should be a scrubber on time.
+It might not be able to go into the future (without actually playing time
+forward), but... could or something, if you can figure it out", and "ideally
+parameters go in the sidebar with the other tools. Might require some layout
+improvements or special layout handler for codapple."
+
+What follows is how the agents built it; the choices are theirs, not the
+owner's, except where his words above say so.
 
 A mount is a running instance. The figure's `accepts` export (type
 `AcceptsDecl`) is available as `mount.accepts`. Omit it or use `{}` for a
 still. Declare `pointer: ["down", "up"]` for press and release, or either
 alone. A drag already includes both. The hand tool passes interaction to the
 figure. A declared drag takes precedence over a hand pan, and the middle
-button still pans the sheet. The editor keeps Dapple's settings panel and
-transport outside the zoom transform. Only timed mounts have transport.
-A pending absolute alarm is shown as asleep until its tick. At rest means
-the mount has no pending inputs or wake. The summary describes the latest
-reported state.
+button still pans the sheet. Dapple's own transport and settings panel are
+off: the page drives the figure through dapple's mount handle
+(`src/client/app/live.ts` holds the one on show).
 
-Each moment's optional `inputs` names a sibling inputs file. The moment
-menu replays a manifest recipe from initialization through
-Dapple's headless runner. It displays the final snapshot from `captures.json`.
-This includes held images, initial settings and untimed sequences. Messages
-sent on that snapshot name the moment alongside the view. Choosing Live
-figure mounts afresh. Resuming a replay in place would require browser seek.
+**Parameters** are in the sidebar, under the tools
+(`src/client/app/params-panel.tsx`): one control per param the figure
+declares in `accepts.params`, with its `label` and `hint`. Params the host
+owns are not shown: `view`, and any declared `panel: false`. A figure with no
+params has no section. The section takes the height the tools leave and
+scrolls within it; each value's readout has a fixed width, so a changing value
+moves nothing. A control the figure also places on the canvas (`d.control`)
+shows in both places.
 
-Keep moment saves the runtime's inputs file with seed and, for time, the
-last completed tick (count minus one). Dapple validates a candidate manifest
-before the editor installs it. The files stay in the work for the next
-commit. An edit while paused can be ahead of the last completed tick.
-In that case play through a tick first. A figure that draws a stage-sized
-view needs a portable recording of its initial viewport and size before
-it can offer Keep moment. An inputs file alone cannot reproduce that mount.
+**Time.** A figure with time has a time bar by the drawing
+(`src/client/app/figure-controls.tsx`): Play or Pause, Restart, a scrubber and
+the tick against the furthest tick reached, each in a fixed slot. Space plays
+and pauses unless the focus is in text, a menu or a checkbox (making a mark
+puts the caret in the message, where a space is a space). Dragging the
+scrubber pauses, and the drawing follows the drag: back, dapple replays the
+recorded inputs to that tick, so the state is the one that was there; past the
+furthest tick it plays time on with no inputs (the track reaches a quarter
+past the furthest tick, and at least five seconds). What was recorded after
+the tick on show is kept, and plays again, until something is done to the
+figure at an earlier tick: then the later recording is gone, like an edit
+after an undo. A pending absolute alarm is shown as asleep until its tick. At
+rest means the mount has no pending inputs or wake.
+
+**A preset** is a named state of the figure, and it is a dapple manifest
+moment: one concept and one stored form (`moments` in `dapple.json`), so
+`dapple run --moment`, `codapple render --moment` and any dapple host replay
+the same recipe. A recipe is a seed, starting params, an optional sibling
+inputs file and the position `at`. Choosing a preset mounts the figure live
+at it, through dapple's `moment` mount option (the server serves the recipe's
+inputs file to the page): paused when it has time, and it plays on from
+there. The menu shows a preset's name only while the figure is exactly at it;
+"From the start" mounts it afresh.
+
+Save preset (a name field and a button, always there) keeps the state now:
+the seed, the recorded inputs as a sibling file, the params the run started
+with, and the tick. Dapple validates the recipe and the candidate manifest
+before it is installed, and the page then starts the new build at the preset,
+so the state on show stays. Three cases differ:
+
+- Paused, with something changed at the tick on show (a param set, a press),
+  or at tick 0: dapple records an input at the tick the figure waits at, and
+  a recipe ends on a whole tick, so the preset is one tick later than the
+  picture. The page says so.
+- A figure without time whose every recorded input set a param it is not
+  notified of: the preset is the param values alone, with no inputs file
+  (one that reads a clock or the motion setting keeps a file for those
+  lines). The preset then starts the figure with those values, where the
+  live figure started with its defaults and was changed: a figure whose
+  `init` reads its params, without being notified of changes, can differ.
+  An independent review advised against this shortcut for that reason; the
+  agent kept it, since a preset of values alone is readable in `dapple.json`.
+- A figure that draws the view: the preset keeps the view as its `view`
+  param, and choosing it moves the editor's view there (the editor owns that
+  param). Its pointer, wheel and pinch inputs are left out, since they are in
+  the pixels of the window they were made in; the page says how many.
+
+Delete removes the preset the figure is at (a second click confirms), and its
+inputs file when Save preset wrote it (an authored recording stays). The
+preview's preset cannot be deleted: renders use it. A preset's name is one
+line of at most 60 characters and does not start with `@`.
+
+**A message keeps the state it was sent on** (`figure` in its journal entry,
+`FigureAt` in `src/shared/journal.ts`): the seed, the param values (without
+`view`), for a timed figure the tick and whether it was paused, the preset's
+name when the state was exactly a preset, and the recipe that replays it. The
+recorded inputs are saved under `assets/inputs/`, named by their content, so
+the same recording is one file. A recording over 2 MB is not kept: the entry
+says how large it was, and the replay is then the ticks alone from the state's
+params. The server checks the posted state field by field and refuses a
+malformed one. The state is read from the figure as the message is posted,
+since the figure, like the clock, is outside the page's model: the page's
+log has the message without it, and what is done on the time bar and to the
+parameters is not in the log either, so a session's log replays the page
+but not the figure's state.
+
+A mark begun while the figure plays keeps the tick it was begun at, and its
+param values where they differ from the message's. While paused, the
+message's state covers every mark. In markup the tick ends the mark:
+`{point 300,200 @240}`.
+
+On the page a message shows a tag of its state ("tick 240 · paused · Winds
+on", naming only params that differ from their defaults); a mark made at
+another tick shows that tick on its chip. Clicking the tag starts the figure
+at that state, live: the figure as it is now, with the old recipe, so after
+the agent has changed the figure it is that recipe on the new figure, and a
+recipe the figure no longer accepts is refused with a notice. For the agent, `codapple thread` prints the state and
+`codapple render --message <id>` renders it (with `--mark <n>`, the tick mark
+n was made at); `codapple read` lists the parameters and presets. A state
+line is the page's record, says so, and is never shown as the person's words;
+text that comes from the figure (a param's label or value, a preset's name)
+is put on one line. A mark's tick is replayed from the message's recording,
+so a mark made after the tick the message was sent on (the person went back
+before sending) cannot be rendered, and `codapple thread` says so; a restart
+or another preset between a mark and the send is not detected. `--mark`
+takes the number `codapple thread` prints, which counts within a thread,
+where the page counts across the conversation.
 
 ### Migration
 
@@ -262,7 +362,8 @@ guidance, threads not resolved, recent history), `wait` (block until a
 thread is open), `claim`, `say`, `show`, `ask`, `done`, `decline`, `progress`,
 `strokes` (a thread's strokes and labels in full), and `render` (dapple
 renders the figure; `--thread` draws that thread's marks, strokes and labels
-over it, numbered as the person sees them).
+over it, numbered as the person sees them; `--message` renders the figure in
+the state a message was sent on; `--param name=value` sets a starting param).
 
 Adapters decide who answers (`codapple serve --agent`): **external** (an agent
 outside, such as a Claude Code session running `codapple wait` under Monitor),
@@ -283,5 +384,12 @@ and the page runs it live under the marks.
 
 ## Later
 
-- Resume a live mount at a replayed moment when Dapple offers that operation.
-- Record the logical viewport for figures that draw the editor's view.
+- A recording of a figure that draws the view, portable between windows: its
+  pointer inputs are left out of presets and message states today.
+- A figure that draws the view and has time: the whole-work copy under it is
+  paused at its start, so a pan can uncover another tick.
+- A mark's own recording (the run and position it was made on), so a mark
+  survives a restart or a scrub back before the message is sent.
+- One numbering of marks for the page and the CLI.
+- The built-in keys: Enter sends from a focused control, as before this
+  change.

@@ -1,9 +1,9 @@
 [
   { "waitFor": "!!document.querySelector('.figure-layer:not(.incoming) .dapple-svg svg') && !document.querySelector('.dapple-toolbar')" },
   { "shot": "live" },
-  { "select": ".figure-controls select[aria-label=Moment]", "value": "start" },
-  { "waitFor": "!!document.querySelector('.figure-layer:not(.incoming) img[alt=\"Snapshot of start\"]')" },
+  { "select": ".figure-controls select[aria-label=Preset]", "value": "start" },
+  { "waitFor": "window.codapple.figure()?.preset === 'start' && !!document.querySelector('.figure-layer:not(.incoming) .dapple-svg svg')" },
   { "shot": "start" },
-  { "select": ".figure-controls select[aria-label=Moment]", "value": "" },
-  { "waitFor": "!!document.querySelector('.figure-layer:not(.incoming) .dapple-svg svg') && !document.querySelector('.dapple-toolbar')" }
+  { "select": ".figure-controls select[aria-label=Preset]", "value": "@start" },
+  { "waitFor": "window.codapple.figure()?.preset === null && !!document.querySelector('.figure-layer:not(.incoming) .dapple-svg svg') && !document.querySelector('.dapple-toolbar')" }
 ]

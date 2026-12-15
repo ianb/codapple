@@ -14,16 +14,31 @@
 // view moves, and so it can draw more detail closer in. A change in the
 // stage's size remounts it at the new size, once the size settles. An SVG
 // drawing (medium "svg") is an image of the work, zoomed like a picture.
+//
+// A figure can start at a state instead of its first image (`start`): a preset
+// (a manifest moment) or the state a message was sent on. Dapple mounts it
+// live there (`moment`), paused when it has time. Dapple's own transport and
+// panel are off: the time bar (figure-controls.tsx) and the sidebar's
+// parameters (params-panel.tsx) drive the figure through its mount handle,
+// which this host publishes as the live figure (live.ts).
 import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { FigureState, Recording } from "../../shared/protocol.js";
-import { mountFigure, type MountHandle, type SceneFigure, type FigureAttachment, type MountFigureOptions } from "@ianb/dapple/browser";
+import type { FigureState } from "../../shared/protocol.js";
+import { mountFigure, type MomentRecipe, type MountHandle, type SceneFigure, type MountFigureOptions } from "@ianb/dapple/browser";
 import type { Msg, View } from "./model.js";
 import { viewParam } from "../../shared/journal.js";
 import type { SeenView } from "../../shared/journal.js";
 import { at } from "../base.js";
 import type { Medium } from "../../shared/work.js";
 import { still, stillDensity } from "./figure-still.js";
+import { FigureControls } from "./figure-controls.js";
+import { getLive, setLive } from "./live.js";
+
+/**
+ * Where the figure starts: the recipe (a dapple moment), where its recorded inputs are served (null: it has
+ * none), and the preset it is, when it is one. `key` names the request, for errors.
+ */
+export type StartSpec = { key: string; preset: string | null; recipe: MomentRecipe; inputsUrl: string | null };
 
 /** `aware`: it draws the view, mounted at `size` (the stage's "WxH"); `wants`: its module declares `view`, so it should, once the stage has a size. */
 /**
@@ -66,6 +81,8 @@ const figures = (l: Layer): Fig[] => [l.under, l.over].filter((f): f is Fig => f
 const disposeLayer = (l: Layer): void => {
   clearTimeout(l.timer);
   clearTimeout(l.stillTimer);
+  // The time bar and the parameters let go of a figure that is going.
+  if (figures(l).some((f) => f.mounted !== null && f.mounted === getLive()?.handle)) setLive(null);
   for (const f of figures(l)) f.mounted?.dispose();
   l.el.remove();
 };
@@ -86,14 +103,11 @@ const VIEW_SETTLE_MS = 180;
 /** How long a view-drawing figure must be quiet (no new view, no input) before stills are made of it: its new drawing is on screen first. */
 const STILL_QUIET_MS = 60;
 
-export function FigureHost({ figure, moment, history, medium, width, height, view, stage, d }: { figure: FigureState; moment: string | null; history: boolean; medium: Medium; width: number; height: number; view: View; stage: { width: number; height: number } | null; d: (msg: Msg) => void }): JSX.Element {
+export function FigureHost({ figure, start, startGen, history, medium, width, height, view, stage, d }: { figure: FigureState; start: StartSpec | null; startGen: number; history: boolean; medium: Medium; width: number; height: number; view: View; stage: { width: number; height: number } | null; d: (msg: Msg) => void }): JSX.Element {
   const { version, manifest } = figure;
   const ref = useRef<HTMLDivElement>(null);
-  const dock = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState("");
   const [summary, setSummary] = useState("");
-  const [notice, setNotice] = useState("");
-  const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(false);
   // The drawing on show, and the one being mounted to replace it.
   const shown = useRef<Layer | null>(null);
@@ -101,8 +115,8 @@ export function FigureHost({ figure, moment, history, medium, width, height, vie
   const seen: SeenView | null = stage === null ? null : { x: -view.x / view.scale, y: -view.y / view.scale, scale: view.scale, width: stage.width, height: stage.height };
   // Read when a figure mounts and on each view change, without making them dependencies of the mount.
   const stageKey = stage === null ? "" : `${stage.width}x${stage.height}`;
-  const latest = useRef({ seen, view, width, height, stageKey });
-  latest.current = { seen, view, width, height, stageKey };
+  const latest = useRef({ seen, view, width, height, stageKey, start });
+  latest.current = { seen, view, width, height, stageKey, start };
   // A figure that draws the view is mounted again when the stage's size changes and settles
   // (at once when it had no size to draw at); `remount` counts those.
   const [remount, setRemount] = useState(0);
@@ -213,7 +227,8 @@ export function FigureHost({ figure, moment, history, medium, width, height, vie
     const current = (): boolean => layer.landing === landing && (shown.current === layer || incoming.current === layer);
     const land = (): void => {
       layer.drawn = view;
-      place(layer, false);
+      // A seek replays the views the figure was told then: when the one it drew is not the editor's, it is told again.
+      place(layer);
       restill(layer);
     };
     const check = (): void => {
@@ -247,16 +262,24 @@ export function FigureHost({ figure, moment, history, medium, width, height, vie
       setStatus(handle.atRest ? "At rest" : handle.asleepUntil !== undefined ? "Asleep until tick " + handle.asleepUntil : "");
     };
     const live = (): boolean => incoming.current === layer;
+    // Read once: the start this mount was asked for.
+    const spec = history || medium === "svg" ? null : latest.current.start;
     const failed = (error: unknown): void => {
       if (!live() && shown.current !== layer) return;
       setLoading(false);
+      const starting = spec !== null && !settled;
       settled = true;
       if (live()) {
         disposeLayer(layer);
         incoming.current = null;
         shown.current?.el.classList.remove("stale");
       }
-      d({ type: "figureRun", version, ok: false, error: error instanceof Error ? error.message : String(error) });
+      const message = error instanceof Error ? error.message : String(error);
+      // A start the figure cannot take (it changed since) is not a broken drawing: say so, and start afresh.
+      // A figure that failed while on show is no longer one to drive or to record the state of.
+      if (shown.current === layer) setLive(null);
+      if (starting) d({ type: "start", start: null, failed: `Could not start at ${spec.key}: ${message}`, gen: startGen });
+      else d({ type: "figureRun", version, ok: false, error: message });
     };
     const swap = (): void => {
       if (settled || !live()) return;
@@ -268,11 +291,11 @@ export function FigureHost({ figure, moment, history, medium, width, height, vie
       if (old !== null) disposeLayer(old);
       setLoading(false);
       setSummary("");
-      // Dapple builds its transport and panel beside the stage. Keep them
-      // at screen scale, outside the transformed and clipped sheet.
-      dock.current?.replaceChildren(...layer.el.querySelectorAll(".figure-fig:last-child .dapple-figure > :not(.dapple-stage)"));
+      // The figure the time bar, the parameters and a message's state are of. History is for looking.
+      const handle = layer.over?.mounted ?? null;
+      setLive(handle === null || history ? null : { handle, version, timed: (handle.accepts?.time ?? "none") !== "none", drawsView: layer.aware, preset: spec?.preset ?? null, startedAt: handle.tick });
       reportWake();
-      d({ type: "figureRun", version, ok: true, ...(moment && { moment }) });
+      d({ type: "figureRun", version, ok: true });
       // The stage may have changed size, or the view moved, while it mounted.
       if (layer.wants && layer.size !== latest.current.stageKey) setRemount((n) => n + 1);
       else place(layer);
@@ -284,27 +307,37 @@ export function FigureHost({ figure, moment, history, medium, width, height, vie
       layer.el.append(el);
       return { el, mounted: null, still: null };
     };
-    if (medium === "svg" || moment !== null) {
+    if (medium === "svg") {
       // A static SVG: an image of the work, zoomed like a picture. Nothing in it runs.
       layer.over = fig();
       const img = document.createElement("img");
       img.className = "figure-svg";
-      img.alt = moment === null ? "" : "Snapshot of " + moment;
+      img.alt = "";
       img.draggable = false;
       layer.over.el.append(img);
       place(layer);
-      img.src = moment === null ? `${at("/drawing.svg")}?v=${version}` : `${at("/moment.png")}?v=${version}&name=${encodeURIComponent(moment)}`;
-      img.decode().then(() => painted()).then(swap).catch(() => failed(new Error(moment === null
-        ? "The SVG could not be shown as an image" : "Could not replay " + moment + ". Check codapple render --moment " + JSON.stringify(moment))));
+      img.src = `${at("/drawing.svg")}?v=${version}`;
+      img.decode().then(() => painted()).then(swap).catch(() => failed(new Error("The SVG could not be shown as an image")));
       return;
     }
-    import(/* @vite-ignore */ `${at("/figure.js")}?v=${version}`)
-      .then((module: unknown) => {
+    // A start's recorded inputs are a file in the work: the mount needs them as data.
+    const recorded: Promise<unknown> = spec === null || spec.inputsUrl === null ? Promise.resolve(undefined) : fetch(spec.inputsUrl).then((r) => {
+      if (!r.ok) throw new Error("its recorded inputs could not be read");
+      return r.json();
+    });
+    Promise.all([import(/* @vite-ignore */ `${at("/figure.js")}?v=${version}`) as Promise<unknown>, recorded])
+      .then(([module, momentInputs]) => {
         if (!live()) return;
         const s = latest.current.seen;
+        // The recipe without \`view\`: for a figure that draws the view, the view is the editor's (the model moved it there).
+        const { view: _view, ...startParams } = spec?.recipe.params ?? {};
+        const startedView = s === null ? "" : viewParam(s);
+        const startAt = (params: Record<string, number | boolean | string>): Pick<MountFigureOptions, "moment" | "momentInputs"> =>
+          spec === null ? {} : { moment: { ...spec.recipe, params }, ...(momentInputs === undefined ? {} : { momentInputs }) };
         const options: MountFigureOptions = {
           module, ...(manifest && { manifest }), onError: failed,
-          transport: true, onWakeChange: () => queueMicrotask(reportWake),
+          // The page's own controls drive the figure through its handle.
+          transport: false, panel: false, onWakeChange: () => queueMicrotask(reportWake),
           inspect: scene => {
             layer.scene = scene;
             if (layer.over !== null) layer.over.scene = scene;
@@ -314,6 +347,11 @@ export function FigureHost({ figure, moment, history, medium, width, height, vie
           },
           onEvent: event => {
             if (event.type === "button") layer.under?.mounted?.press(event.name);
+            // Anything done to the figure leaves the preset it started at (the view it is told is the editor's, not the figure's state).
+            const now = getLive();
+            // The view it is told is the editor's: only a view other than the one it started at leaves the preset.
+            const moved = event.type === "param" && event.name === "view" && layer.aware;
+            if (now !== null && now.handle === layer.over?.mounted && event.replayed !== true && (moved ? event.value !== startedView : true)) now.preset = null;
             if (shown.current === layer && event.summary) setSummary(JSON.stringify(event.summary));
             queueMicrotask(reportWake);
             // What it draws may have changed, here and (a mirrored param, a button) in the copy under it.
@@ -326,7 +364,7 @@ export function FigureHost({ figure, moment, history, medium, width, height, vie
         if (!layer.aware) {
           layer.over = fig();
           place(layer);
-          layer.over.mounted = mountFigure(layer.over.el, options);
+          layer.over.mounted = mountFigure(layer.over.el, { ...options, ...startAt(spec?.recipe.params ?? {}) });
           return;
         }
         layer.size = `${s!.width}x${s!.height}`;
@@ -336,14 +374,14 @@ export function FigureHost({ figure, moment, history, medium, width, height, vie
         under.el.inert = true;
         const over = (layer.over = fig());
         place(layer, false);
-        under.mounted = mountFigure(under.el, { module, ...(manifest && { manifest }), panel: false, autoplay: false, onError: failed, inspect: (scene) => void (under.scene = scene) });
+        under.mounted = mountFigure(under.el, { module, ...(manifest && { manifest }), panel: false, autoplay: false, onError: failed, inspect: (scene) => void (under.scene = scene), ...startAt(startParams) });
         // The view figure's canvas is the stage, and it starts at the view on show. The person's
         // param changes on it are passed down, so what shows under it matches.
         const mirrored = new Map<string, unknown>();
         over.mounted = mountFigure(over.el, {
           ...options,
           module: { ...(module as object), size: { width: s!.width, height: s!.height } },
-          initialParams: { view: viewParam(s!) },
+          ...(spec === null ? { initialParams: { view: viewParam(s!) } } : startAt({ ...startParams, view: viewParam(s!) })),
           onParamsChange: (values) => {
             if (typeof values["view"] === "string") viewDrawn(layer, values["view"]);
             for (const [name, value] of Object.entries(values)) {
@@ -355,7 +393,7 @@ export function FigureHost({ figure, moment, history, medium, width, height, vie
         });
       })
       .catch(failed);
-  }, [version, remount, ready, medium, moment, history]);
+  }, [version, remount, ready, medium, startGen, history]);
 
   // Each move of the view: every layer follows it.
   useEffect(() => {
@@ -372,31 +410,7 @@ export function FigureHost({ figure, moment, history, medium, width, height, vie
     [],
   );
 
-  const keep = async () => {
-    const scene = shown.current?.scene;
-    if (!scene) return;
-    const runtime: FigureAttachment["runtime"] = scene.runtime;
-    // Read the count and the recorder together, before asking for a name.
-    const recording: Recording = {
-      version, name: "", seed: runtime.seed, completedTicks: scene.completedTicks(), inputs: JSON.parse(runtime.inputsJSON()),
-    };
-    const name = window.prompt("Name this moment")?.trim();
-    if (!name) return;
-    setSaving(true);
-    try {
-      const response = await fetch(at("/api/moment"), {
-        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...recording, name }),
-      });
-      if (!response.ok) throw new Error((await response.json()).error);
-      setNotice("Kept “" + name + "”");
-    } catch (error) {
-      setNotice(String(error));
-    } finally {
-      setSaving(false);
-    }
-  };
   const accepts = manifest?.accepts;
-  const names = Object.keys(manifest?.moments ?? {});
   const cues = [
     accepts?.pointer?.join(", "),
     accepts?.keys && ("keys: " + (accepts.keys === "all" ? "all" : accepts.keys.join(", "))),
@@ -404,19 +418,6 @@ export function FigureHost({ figure, moment, history, medium, width, height, vie
   ].filter(Boolean).join(" · ");
   return <>
     <div class="figure-host" ref={ref} data-figure-version={version} />
-    {manifest && !history && <div class="figure-controls">
-      {names.length > 0 && <select aria-label="Moment" value={moment ?? ""} onChange={e => d({ type: "moment", name: e.currentTarget.value || null })}>
-        <option value="">Live figure</option>
-        {names.map(name => <option key={name} value={name}>{name}{name === manifest.preview ? " (preview)" : ""}</option>)}
-      </select>}
-      {moment !== null ? <span>{loading ? "Replaying…" : "Snapshot"}</span> : <>
-        {cues && <span title="Use the hand tool to interact">{cues}</span>}
-        {status && <span role="status">{status}</span>}
-        {!drawsView(manifest) && <button disabled={loading || saving || !!figure.error} onClick={() => void keep()}>Keep moment</button>}
-        {summary && <output title={summary}>{summary}</output>}
-      </>}
-      <div ref={dock} hidden={moment !== null} />
-      {notice && <button title="Dismiss" onClick={() => setNotice("")}>{notice} ×</button>}
-    </div>}
+    {manifest && !history && <FigureControls manifest={manifest} version={version} seen={seen} d={d} busy={loading || !!figure.error} info={{ cues, status, summary }} />}
   </>;
 }

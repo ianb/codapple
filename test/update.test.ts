@@ -582,7 +582,7 @@ test("the hand pans on a drag and makes no marks", () => {
   assert.equal(a.m.gesture, null);
 });
 
-test("the figure push after Keep moment adds the new choice and a duplicate push keeps the selection", () => {
+test("a start belongs to its build: a new build starts afresh, the same build pushed again keeps it; asking again mounts again", () => {
   const work = snapshot();
   const start = { at: 0 };
   work.figure.manifest = { moments: { start }, preview: "start" };
@@ -590,22 +590,72 @@ test("the figure push after Keep moment adds the new choice and a duplicate push
     { type: "server", event: { type: "hello", build: "b1", work } },
     { type: "figureRun", version: work.figure.version, ok: true },
   ]).m;
-  const Lit = { inputs: "moment-123-inputs.json", seed: 42, at: 14 };
+  const Lit = { inputs: "preset-123-inputs.json", seed: 42, at: 14 };
   const figure = { version: "def456def456", manifest: { moments: { start, Lit }, preview: "start" } };
   const push: Msg = { type: "server", event: { type: "figure", figure } };
-  const kept = fold(live, [push]).m;
+  const kept = fold(live, [{ type: "start", start: { preset: "start" } }, push]).m;
   assert.deepEqual(Object.keys(kept.work!.figure.manifest!.moments!), ["start", "Lit"]);
-  assert.equal(kept.moment, null);
-  const replay = fold(kept, [{ type: "moment", name: "Lit" }, push]).m;
-  assert.equal(replay.moment, "Lit");
+  assert.equal(kept.start, null);
+  const chosen = fold(kept, [{ type: "start", start: { preset: "Lit" } }, push]).m;
+  assert.deepEqual(chosen.start, { preset: "Lit" });
+  const again = fold(chosen, [{ type: "start", start: { preset: "Lit" } }]).m;
+  assert.equal(again.startGen, chosen.startGen + 1);
+  // A start the figure could not take: afresh, with why.
+  const failed = fold(again, [{ type: "start", start: null, failed: "Could not start at the preset “Lit”: no" }]).m;
+  assert.equal(failed.start, null);
+  assert.match(failed.toast ?? "", /Could not start/);
 });
 
-test("a message names the visible moment only after its snapshot has arrived", () => {
-  const tell: Msg[] = [{ type: "composeText", index: 0, text: "this part" }, { type: "send" }];
-  const selecting: Msg = { type: "moment", name: "Storm" };
-  const run: Msg = { type: "figureRun", ok: true, version: snapshot().figure.version, moment: "Storm" };
-  const posted = (...msgs: Msg[]) => (http(fold(plain(), [...msgs, ...tell]).fx)[0]!.body as { moment?: string }).moment;
-  assert.equal(posted(selecting), undefined);
-  assert.equal(posted(selecting, run), "Storm");
-  assert.equal(posted(selecting, run, { type: "server", event: { type: "figure", figure: { version: "new" } } }), undefined);
+test("a mark begun while the figure plays keeps its tick and params; a message leaves the figure's state to the post", () => {
+  const playing = { tick: 240, params: { wind: 2 } };
+  const point = fold(plain(), [{ type: "tool", tool: { mode: "mark", shape: "point" } }, { type: "pointer", phase: "down", x: 100, y: 100, t: 0, playing }, ptr("up", 100, 100, 5)]).m;
+  assert.deepEqual({ tick: point.composer.marks[0]!.tick, params: point.composer.marks[0]!.params }, playing);
+  const stroke = fold(plain(), [{ type: "pointer", phase: "down", x: 10, y: 10, t: 0, playing }, ptr("move", 60, 60, 10), ptr("up", 60, 60, 20)]).m;
+  assert.equal(stroke.composer.marks[0]!.tick, 240);
+  const paused = fold(plain(), [ptr("down", 10, 10, 0), ptr("move", 60, 60, 10), ptr("up", 60, 60, 20)]).m;
+  assert.equal(paused.composer.marks[0]!.tick, undefined);
+  const label = fold(plain(), [{ type: "tool", tool: { mode: "label" } }, { type: "pointer", phase: "down", x: 100, y: 100, t: 0, playing }, { type: "labelText", text: "Varrow" }, { type: "labelCommit" }]).m;
+  assert.equal(label.composer.marks[0]!.tick, 240);
+  const body = http(fold(point, [{ type: "composeText", index: 0, text: "this" }, { type: "send" }]).fx)[0]!.body as { marks: { tick?: number }[]; figure?: unknown };
+  assert.equal(body.marks[0]!.tick, 240);
+  assert.equal(body.figure, undefined);
+});
+
+test("starting at a state with a view moves the editor's view there, for a figure that draws the view", () => {
+  const work = snapshot();
+  work.figure.manifest = { accepts: { params: { view: { type: "text", default: "" } } }, moments: { bay: { params: { view: "300 200 2" } }, plain: { at: 0 } } };
+  work.entries = [{ type: "message", id: "m1", thread: "chat", by: "person", at: "2026-12-14T00:00:00Z", commit: null, parts: [{ text: "here" }], marks: [], view: { x: 100, y: 50, scale: 1.5, width: 800, height: 600 }, figure: { seed: 1, params: {}, replay: { at: 0, exact: true, params: {} } } }];
+  const base = fold(initModel({ session: "s" }), [{ type: "server", event: { type: "hello", build: "b1", work } }, { type: "stageSize", width: 800, height: 600 }]).m;
+  const bay = fold(base, [{ type: "start", start: { preset: "bay" } }]).m;
+  assert.deepEqual(bay.view, { scale: 2, x: -600, y: -400 });
+  assert.equal(bay.fitted, false);
+  assert.deepEqual(fold(base, [{ type: "start", start: { preset: "plain" } }]).m.view, base.view);
+  assert.deepEqual(fold(base, [{ type: "start", start: { message: "m1" } }]).m.view, { scale: 1.5, x: -150, y: -75 });
+});
+
+test("a start asked ahead of its build waits for that build, through other pushes and a reconnect, unless another is asked for", () => {
+  const work = snapshot();
+  const start = { at: 0 };
+  const Lit = { seed: 42, at: 14 };
+  work.figure.manifest = { moments: { start }, preview: "start" };
+  const live = fold(initModel({ session: "s" }), [{ type: "server", event: { type: "hello", build: "b1", work } }]).m;
+  const next = { version: "def456def456", manifest: { moments: { start, Lit }, preview: "start" } };
+  const reply: Msg = { type: "start", start: { preset: "Lit" }, version: next.version };
+  const old: Msg = { type: "server", event: { type: "figure", figure: work.figure } };
+  const push: Msg = { type: "server", event: { type: "figure", figure: next } };
+  const hello: Msg = { type: "server", event: { type: "hello", build: "b1", work: { ...work, figure: next } } };
+  // Either order; a repeat of the old build in between; a reconnect that brings the new build.
+  for (const order of [[reply, push], [push, reply], [reply, old, push], [reply, hello]]) {
+    const m = fold(live, order).m;
+    assert.deepEqual([m.start, m.pendingStart, m.work!.figure.version], [{ preset: "Lit" }, null, next.version]);
+  }
+  // Another start asked for meanwhile is the one that stands.
+  const other = fold(live, [reply, { type: "start", start: { preset: "start" } }, push]).m;
+  assert.deepEqual([other.start, other.pendingStart], [null, null]);
+  // A reconnect to another build drops a start that was of the old one.
+  assert.equal(fold(live, [{ type: "start", start: { preset: "start" } }, hello]).m.start, null);
+  // A failure of a start since replaced changes nothing.
+  const two = fold(live, [{ type: "start", start: { preset: "start" } }, { type: "start", start: { preset: "start" } }]).m;
+  assert.deepEqual(fold(two, [{ type: "start", start: null, failed: "no", gen: two.startGen - 1 }]).m.start, { preset: "start" });
+  assert.equal(fold(two, [{ type: "start", start: null, failed: "no", gen: two.startGen }]).m.start, null);
 });

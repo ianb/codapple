@@ -8,7 +8,7 @@ import { migrate } from "../src/node/migrate.js";
 import { convertSource } from "../src/node/migrate-source.js";
 import { initWork, readInfo } from "../src/node/work.js";
 import { lastSnapshot, writeManifest } from "../src/node/figure.js";
-import { keepMoment } from "../src/server/moments.js";
+import { deletePreset, keepFigureState, presetInputs, savePreset, INPUTS_CAP } from "../src/server/moments.js";
 import { captionFigure } from "../src/server/agents.js";
 import { buildFigure, clientBundler } from "../src/server/bundle.js";
 import { overlayFigure } from "../src/node/overlay.js";
@@ -55,25 +55,65 @@ test("the final snapshot may reuse an earlier image", () => {
   assert.equal(lastSnapshot(dir), join(dir, file));
 });
 
-test("record a timed moment at the last completed tick and verify replay on SVG", async () => {
+test("save a timed preset with its inputs and params, verify its replay on SVG, serve its inputs, delete it", async () => {
   const dir = initWork(temp(), info);
   const file = join(dir, "figure.ts");
   writeFileSync(file, `import type { DrawTools, Msg } from "@ianb/dapple";
-export const accepts = { time: "always", params: { reset: { type: "button" } } } as const;
+export const accepts = { time: "always", params: { reset: { type: "button" }, grow: { type: "number", min: 0, max: 4, default: 1 } } } as const;
 export function init() { return 0; }
 export function update(n: number, msg: Msg<typeof accepts>) { return msg.type === "button" ? 0 : n + 1; }
-export function draw(d: DrawTools<typeof accepts>, n: number) { return d.circle(40, 40, n+1, { fill: "blue" }); }`);
+export function draw(d: DrawTools<typeof accepts>, n: number, p: { grow: number }) { return d.circle(40, 40, n * p.grow + 1, { fill: "blue" }); }`);
   writeManifest(dir, { ...readManifest(dir), renderers: { checked: ["svg"] } });
   await figureManifest(file);
-  const recording = { version: "test", name: "reset", seed: 7, completedTicks: 6, inputs: [{ type: "button", tick: 3, name: "reset" }] };
-  await keepMoment(dir, recording);
+  const preset = { version: "test", name: "reset", seed: 7, at: 5, params: { grow: 2 }, inputs: [{ type: "today", date: "2026-12-14" }, { type: "button", tick: 3, name: "reset" }] };
+  await savePreset(dir, preset);
   const kept = readManifest(dir).moments!.reset!;
-  assert.equal(kept.at, 5);
-  assert.equal(kept.seed, 7);
-  assert.deepEqual(JSON.parse(readFileSync(join(dir, kept.inputs!), "utf8")), recording.inputs);
+  assert.deepEqual({ at: kept.at, seed: kept.seed, params: kept.params }, { at: 5, seed: 7, params: { grow: 2 } });
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, kept.inputs!), "utf8")), preset.inputs);
+  assert.deepEqual(await presetInputs(dir, "reset"), preset.inputs);
   await figureManifest(file, { check: true });
-  await assert.rejects(keepMoment(dir, recording), /new moment name/);
-  await assert.rejects(keepMoment(dir, { ...recording, name: "later", completedTicks: 3 }), /next tick/);
+  await assert.rejects(savePreset(dir, preset), /already a preset called “reset”/);
+  // A recipe the figure would refuse is not saved: a param out of range, an input it does not accept.
+  await assert.rejects(savePreset(dir, { ...preset, name: "big", params: { grow: 40 } }), /initial param "grow"/);
+  await assert.rejects(savePreset(dir, { ...preset, name: "wrong", inputs: [{ type: "button", tick: 1, name: "missing" }] }), /no declared param named "missing"/);
+  assert.deepEqual(Object.keys(readManifest(dir).moments!).sort(), ["reset", "start"]);
+  await assert.rejects(deletePreset(dir, "start"), /is the preview/);
+  await deletePreset(dir, "reset");
+  assert.deepEqual(Object.keys(readManifest(dir).moments!), ["start"]);
+  assert.equal(readdirSync(dir).includes(kept.inputs!), false);
+  // A preset that names an authored inputs file: deleting the preset leaves the file.
+  writeFileSync(join(dir, "tour.json"), JSON.stringify([{ type: "button", tick: 1, name: "reset" }]));
+  writeManifest(dir, { ...readManifest(dir), moments: { ...readManifest(dir).moments, tour: { inputs: "tour.json", at: 3 } } });
+  await deletePreset(dir, "tour");
+  assert.ok(readdirSync(dir).includes("tour.json"));
+  await assert.rejects(savePreset(dir, { ...preset, name: "@start" }), /not starting with @/);
+});
+
+test("a message's figure state keeps its recorded inputs as a file named by content, and not past the cap", () => {
+  const dir = initWork(temp(), info);
+  const replay = { at: 9, exact: true, params: {} };
+  const posted = { seed: 3, tick: 10, paused: true, params: { grow: 2 }, replay: { ...replay, inputs: [{ type: "today", date: "2026-12-14" }, { type: "param", tick: 4, name: "grow", value: 2 }] } };
+  const kept = keepFigureState(dir, posted);
+  assert.match(kept.replay.inputs!, /^assets\/inputs\/[0-9a-f]{16}\.json$/);
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, kept.replay.inputs!), "utf8")), posted.replay.inputs);
+  assert.equal(keepFigureState(dir, posted).replay.inputs, kept.replay.inputs, "the same recording is one file");
+  // Nothing recorded: no file.
+  assert.deepEqual(keepFigureState(dir, { ...posted, replay: { ...replay, inputs: [{ type: "today", date: "2026-12-14" }] } }).replay, replay);
+  // Too large: the state is kept without the inputs, and says so; the replay starts from the state's params.
+  const many = Array.from({ length: Math.ceil(INPUTS_CAP / 40) }, (_, i) => ({ type: "mousemove", tick: i, x: i % 500, y: 100 }));
+  const big = keepFigureState(dir, { ...posted, replay: { ...replay, inputs: many } });
+  assert.equal(big.replay.inputs, undefined);
+  assert.ok(big.replay.tooLarge! > INPUTS_CAP);
+  assert.deepEqual(big.replay.params, { grow: 2 });
+  assert.deepEqual({ at: big.replay.at, exact: big.replay.exact }, { at: 9, exact: false });
+  // Without time the fallback has no inputs to count.
+  const { tick: _tick, paused: _paused, ...still } = posted;
+  assert.equal(keepFigureState(dir, { ...still, replay: { at: many.length, exact: true, params: {}, inputs: many } }).replay.at, 0);
+  // A malformed state is refused, and nothing of an unknown field is kept.
+  for (const bad of [{ ...posted, seed: 1.5 }, { ...posted, params: { grow: { deep: 1 } } }, { ...posted, tick: -1 }, { ...posted, replay: { ...replay, inputs: "x" } }, { ...posted, replay: { at: 1, exact: true, inputs: [] } }, { ...posted, replay: { ...replay, inputs: [3] } }]) {
+    assert.throws(() => keepFigureState(dir, bad as never), /Invalid figure state/);
+  }
+  assert.deepEqual(Object.keys(keepFigureState(dir, { ...posted, extra: "x", replay: { ...posted.replay, more: 1 } } as never)).sort(), ["params", "paused", "replay", "seed", "tick"]);
 });
 
 test("dry run is inert, write converts code and piece data and keeps journal bytes", async () => {
@@ -150,18 +190,17 @@ export function draw(v: View, n: number) {
   assert.deepEqual(manifest.renderers, { checked: [] });
 });
 
-test("untimed recordings keep the clock header, reject stale source and leave no orphan inputs", async () => {
+test("an untimed preset with nothing recorded has no inputs file; a stale source is refused and leaves no orphan inputs", async () => {
   const dir = initWork(temp(), info);
-  const recording = { version: "v", name: "Morning", seed: 42, completedTicks: 0, inputs: [{ type: "today", date: "2026-12-14" }] };
-  await keepMoment(dir, recording);
+  const recording = { version: "v", name: "Morning", seed: 42, params: {}, inputs: [{ type: "today", date: "2026-12-14" }] };
+  await savePreset(dir, recording);
   const kept = readManifest(dir).moments!.Morning!;
-  assert.equal(kept.at, undefined);
-  assert.deepEqual(JSON.parse(readFileSync(join(dir, kept.inputs!), "utf8")), recording.inputs);
+  assert.deepEqual(kept, { seed: 42 });
   const files = readdirSync(dir);
   const before = readFileSync(join(dir, "dapple.json"), "utf8");
   const entry = join(dir, "figure.ts");
   writeFileSync(entry, readFileSync(entry, "utf8") + "\n// edit\n");
-  await assert.rejects(keepMoment(dir, { ...recording, name: "Later" }), /refresh the manifest/);
+  await assert.rejects(savePreset(dir, { ...recording, name: "Later", inputs: [{ type: "motion", reduced: false }] }), /refresh the manifest|motion/);
   assert.equal(readFileSync(join(dir, "dapple.json"), "utf8"), before);
   assert.deepEqual(readdirSync(dir), files);
 });

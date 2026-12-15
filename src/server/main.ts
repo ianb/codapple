@@ -9,12 +9,12 @@ import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { existsSync, readFileSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
 import type { FSWatcher } from "node:fs";
-import { dirname, extname, join, normalize, resolve } from "node:path";
+import { dirname, extname, join, normalize, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { randomBytes } from "node:crypto";
 import type { Entry, MessageEntry } from "../shared/journal.js";
 import { CHAT_THREAD, parseJournal, replyAction, threads, transition } from "../shared/journal.js";
-import type { AgentStatus, ClientLogRecord, PostAction, PostMessage, Recording, ServerEvent, FigureState, WorkSnapshot } from "../shared/protocol.js";
+import type { AgentStatus, ClientLogRecord, DeletePreset, PostAction, PostMessage, SavePreset, ServerEvent, FigureState, WorkSnapshot } from "../shared/protocol.js";
 import {
   JOURNAL_FILE,
   FIGURE_FILE, isWork, SVG_INFO,
@@ -39,7 +39,7 @@ import { KINDS, kindOf } from "../shared/kinds.js";
 import type { Logger } from "./log.js";
 import { makeLogger } from "./log.js";
 import { buildFigure, clientBundler } from "./bundle.js";
-import { keepMoment, momentImage } from "./moments.js";
+import { checkedMarks, deletePreset, keepFigureState, presetInputs, savePreset } from "./moments.js";
 import { MANIFEST, lastSnapshot } from "../node/figure.js";
 import { svgProblem } from "../node/svg.js";
 import { drawingFile, mediumOf } from "../shared/work.js";
@@ -609,24 +609,26 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
       if (out === undefined) throw new HttpError(503, `${path} is not built: ${client.errors().join("; ") || "building"}`);
       return send(res, 200, out, TYPES[extname(path)]);
     }
-    if (method === "POST" && path === "/api/moment") {
-      const recording = await json<Recording>(req);
-      if (!figure.manifest || figure.error || recording.version !== figure.version) throw new HttpError(409, "The figure changed. Try again.");
+    if (method === "POST" && (path === "/api/preset" || path === "/api/preset/delete")) {
+      const preset = await json<SavePreset | DeletePreset>(req);
+      if (!figure.manifest || figure.error || preset.version !== figure.version) throw new HttpError(409, "The figure changed. Try again.");
       try {
-        await keepMoment(dir, recording);
+        if (path === "/api/preset") await savePreset(dir, preset as SavePreset);
+        else await deletePreset(dir, preset.name);
       } catch (error) {
-        throw new HttpError(400, String(error));
+        throw new HttpError(400, error instanceof Error ? error.message : String(error));
       }
       await rebuildFigure();
-      return send(res, 200, { saved: recording.name });
+      // The answer names the build that has the change: none, when the figure no longer builds.
+      const name = String(preset.name).trim();
+      if (figure.error !== undefined || (path === "/api/preset" && !Object.hasOwn(figure.manifest?.moments ?? {}, name))) throw new HttpError(409, "Saved, but the figure does not build with it: " + (figure.error ?? "the preset is not in the new build"));
+      return send(res, 200, { name, version: figure.version });
     }
-    if (method === "GET" && path === "/moment.png") {
+    if (method === "GET" && path === "/api/preset/inputs") {
+      // The inputs file of a preset, for the page to mount the figure live at it.
       const name = url.searchParams.get("name") ?? "";
-      const version = url.searchParams.get("v");
-      if (version !== figure.version || figure.error || !Object.hasOwn(figure.manifest?.moments ?? {}, name)) throw new HttpError(404, "No such moment in the current figure");
-      const png = await momentImage(dir, name);
-      if (version !== figure.version) throw new HttpError(409, "The figure changed");
-      return send(res, 200, png, "image/png");
+      if (url.searchParams.get("v") !== figure.version || !Object.hasOwn(figure.manifest?.moments ?? {}, name)) throw new HttpError(404, "No such preset in the current figure");
+      return send(res, 200, await presetInputs(dir, name));
     }
     if (method === "GET" && path === "/figure.js") {
       const code = figureCode(url.searchParams.get("v") ?? figure.version);
@@ -666,11 +668,18 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
     }
     if (method === "GET" && path.startsWith("/assets/")) {
       const file = normalize(join(dir, decodeURIComponent(path)));
-      if (!file.startsWith(join(dir, "assets")) || !existsSync(file)) throw new HttpError(404, "no such asset");
+      if (!file.startsWith(join(dir, "assets") + sep) || !existsSync(file)) throw new HttpError(404, "no such asset");
       return send(res, 200, readFileSync(file), TYPES[extname(file)] ?? "application/octet-stream");
     }
     if (method === "POST" && path === "/api/message") {
       const post = await json<PostMessage>(req);
+      // The figure's state is checked before anything is written: a bad one is refused, not kept in the journal.
+      let figureAt: MessageEntry["figure"];
+      try {
+        figureAt = post.figure === undefined || medium !== "dapple" ? undefined : keepFigureState(dir, post.figure);
+      } catch (error) {
+        throw new HttpError(400, error instanceof Error ? error.message : String(error));
+      }
       const existing = post.thread === undefined ? undefined : threads(readJournal(dir)).get(post.thread);
       const thread = existing?.id ?? (post.thread === CHAT_THREAD ? CHAT_THREAD : newId("t"));
       const entry = appendEntry(dir, {
@@ -679,9 +688,9 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
         thread,
         by: "person",
         parts: post.parts,
-        marks: post.marks,
+        marks: checkedMarks(post.marks),
         ...(post.speech === undefined ? {} : { speech: post.speech }),
-        ...(post.moment && { moment: post.moment }),
+        ...(figureAt === undefined ? {} : { figure: figureAt }),
         ...(post.view === undefined ? {} : { view: post.view }),
       }) as MessageEntry;
       const action = existing === undefined ? null : replyAction(existing.state);

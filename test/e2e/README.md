@@ -26,8 +26,13 @@ No command needs the studio on 5310.
 | --- | --- |
 | `loop-done.png` | Blue map with the mock caption at the bottom, castle request with point and land chips in chat, agent reply, no working badge or playback controls. |
 | `voice-composed.png` | Unsent castle transcript with a point and a water stroke spanning words, including the closing chip. |
-| `light-live.png` | Gold circle at rest, release and key cues, Light button, playback controls and a true `lit` summary. |
-| `light-snapshot.png` | Same gold circle with Lit selected and Snapshot shown. The live controls are gone. |
+| `light-live.png` | Gold circle at rest, release and key cues, the Light button under Parameters in the sidebar, the time bar and a true `lit` summary. |
+| `light-preset.png` | Same gold circle with the preset Lit selected, live and paused at its tick: the time bar is still there. |
+| `presets-1-playing.png` | A timed figure playing: the time bar shows Pause, the scrubber and the tick; Speed, Winds, Look and Gust are under Parameters in the sidebar. |
+| `presets-2-paused-params.png` | Paused at tick 0 after a restart, with Winds on, Speed 3, the night look and one gust (a larger dot). |
+| `presets-3-scrubbed.png` | Scrubbed back to tick 60 of a longer run: the thumb is left of the middle and the tick reads 60 of the furthest. |
+| `presets-4-preset-chosen.png` | The preset Windy night chosen: its name in the menu, tick 60, paused, the parameters as saved. |
+| `presets-5-message-tags.png` | Two messages, each with a blue tag of the figure's state; the second's point chip ends with the tick it was made at. |
 | `svg-done.png` | Cream standalone sheet with “mock agent: a red barn” near the bottom and a reply in chat. |
 
 The CLI, studio, history and reload assertions also need to pass. A skipped
@@ -36,7 +41,7 @@ voice test leaves that part unverified.
 ## Map screenshots
 
 For each name, compare `<name>-live.png` (live SVG), `<name>-start.png`
-(the GPU replay labeled Snapshot) and `<name>.png` (live again). Check the
+(the preset `start`, live) and `<name>.png` (live again). Check the
 same framing, features and labels across the three, with no timed toolbar.
 Look closely at the coast ink, soft washes, paper, blur and text alignment.
 Report missing art, hidden controls, blank swaps and console errors.

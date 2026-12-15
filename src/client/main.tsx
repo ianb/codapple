@@ -2,6 +2,8 @@
 // run its effects. State the person would lose on a reload (tools, view,
 // unsaved paint, a half-written message) is kept in sessionStorage, so a
 // reload after a code change puts them back where they were.
+import { figureNow, getLive, presetOf } from "./app/live.js";
+import type { PostMessage } from "../shared/protocol.js";
 import "@ianb/dapple/browser/figure.css";
 import "./style.css";
 import type { ServerEvent } from "../shared/protocol.js";
@@ -52,18 +54,37 @@ let voice: Voice | null = null;
 // http effects run one at a time, in order: a paint save lands before the message that follows it.
 let httpQueue: Promise<void> = Promise.resolve();
 
+/**
+ * A message as it is posted: with the live figure's state (the figure is outside the model, as the clock is), when
+ * the drawing is on show. A mark keeps its own params only where they differ from the message's.
+ */
+function withFigure(post: PostMessage, m: Model): PostMessage {
+  const figure = m.layersShown.render && m.past === null ? figureNow() : null;
+  if (figure === null) return post;
+  const same = (a: object, b: object): boolean => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
+  const marks = post.marks.map((k) => {
+    if (k.params === undefined || !same(k.params, figure.params)) return k;
+    const { params: _params, ...rest } = k;
+    return rest;
+  });
+  return { ...post, marks, figure };
+}
+
 function run(e: Effect, dispatch: Dispatch<Msg>, model: () => Model): void {
   switch (e.type) {
-    case "http":
+    case "http": {
+      // A message goes with the state of the figure it was sent on, read now (not when the queue reaches it).
+      const body = e.path === "/api/message" ? withFigure(e.body as PostMessage, model()) : e.body;
       httpQueue = httpQueue.then(async () => {
         try {
-          const res = await fetch(at(e.path), { method: e.method, headers: { "content-type": "application/json" }, ...(e.body === undefined ? {} : { body: JSON.stringify(e.body) }) });
+          const res = await fetch(at(e.path), { method: e.method, headers: { "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
           dispatch({ type: "reply", id: e.id, ok: res.ok, data: await res.json() });
         } catch (error) {
           dispatch({ type: "reply", id: e.id, ok: false, data: { error: String(error) } });
         }
       });
       return;
+    }
     case "upload":
       httpQueue = httpQueue.then(async () => {
         try {
@@ -129,6 +150,12 @@ const app = startApp<Model, Msg, Effect>({
   run,
   after: keep,
 });
+
+// For tests and development tools: the live figure, as the time bar and a message see it.
+(window as unknown as { codapple: Record<string, unknown> }).codapple["figure"] = () => {
+  const live = getLive();
+  return live === null || live.handle.seed === undefined ? null : { tick: live.handle.tick, furthest: live.handle.furthestTick, paused: live.handle.paused, seed: live.handle.seed, params: { ...live.handle.params }, preset: presetOf(live), version: live.version };
+};
 
 // Keys go to the app from anywhere on the page (focus can fall to the body: after an undo
 // rebuilds the text box, say). Text fields handle their own keys, ⌘Z included.

@@ -6,17 +6,21 @@ import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import type { AgentEntry, Entry, Mark, MessageEntry, Part, Shape, Thread, Vec2 } from "../../shared/journal.js";
 import { escapeHtml, markdownHtml } from "./markdown.js";
 import type { Piece } from "./markdown.js";
-import { author, CHAT_THREAD, conversation, markNumbers, shapeCenter, threads as foldThreads } from "../../shared/journal.js";
+import { author, CHAT_THREAD, conversation, describeFigure, markNumbers, replayRecipe, shapeCenter, threads as foldThreads } from "../../shared/journal.js";
 import type { LayerDef } from "../../shared/kinds.js";
 import type { Stroke } from "../../shared/work.js";
 import { mediumOf } from "../../shared/work.js";
 import type { Dispatch } from "../tea.js";
 import type { Model, Msg, Past, Segment, Tool } from "./model.js";
 import { composerParts } from "./model.js";
-import { sameMessage } from "./update.js";
+import { sameMessage, startMessage } from "./update.js";
 import type { Commit } from "../../shared/protocol.js";
 import { ModelMenu } from "../model-menu.js";
 import { FigureHost } from "./figure-host.js";
+import type { StartSpec } from "./figure-host.js";
+import { playingNow } from "./live.js";
+import { ParamsPanel } from "./params-panel.js";
+import type { FigureState } from "../../shared/protocol.js";
 import { at } from "../base.js";
 
 type D = Dispatch<Msg>;
@@ -154,6 +158,24 @@ function shapeEl(shape: Shape, color: string, label: string, key: string, scale:
 /** A mark as the canvas shows it: its number, color, whose message, and the words around it there. */
 type Shown = { mark: Mark; n: number; color: string; sent: boolean; message: string | null };
 
+/** The start the model asks for, as the figure host mounts it: the recipe and where its recorded inputs are served. */
+function startSpec(m: Model, figure: FigureState): StartSpec | null {
+  const start = m.start;
+  if (start === null) return null;
+  if ("preset" in start) {
+    const recipe = figure.manifest?.moments?.[start.preset];
+    if (recipe === undefined) return null;
+    return { key: `the preset “${start.preset}”`, preset: start.preset, recipe, inputsUrl: recipe.inputs === undefined ? null : `${at("/api/preset/inputs")}?v=${figure.version}&name=${encodeURIComponent(start.preset)}` };
+  }
+  const msg = startMessage(m, start);
+  if (msg === undefined) return null;
+  const { inputs, ...recipe } = replayRecipe(msg.figure);
+  // It is the preset it names only while the figure still has that preset, with the same recipe.
+  const named = msg.figure.preset === undefined ? undefined : figure.manifest?.moments?.[msg.figure.preset];
+  const preset = named !== undefined && (named.seed ?? 42) === recipe.seed && (named.at ?? recipe.at) === recipe.at ? (msg.figure.preset ?? null) : null;
+  return { key: "that message's state", preset, recipe, inputsUrl: inputs === undefined ? null : at(`/${inputs}`) };
+}
+
 function Stage({ m, d, shownMarks }: { m: Model; d: D; shownMarks: Shown[] }): JSX.Element {
   const info = m.work!.info;
   const kind = m.kind!;
@@ -171,7 +193,7 @@ function Stage({ m, d, shownMarks }: { m: Model; d: D; shownMarks: Shown[] }): J
     if (target.closest(".figure-controls")) return;
     const hand = tool.mode === "pan" && e.button !== 1;
     // A declared drag belongs to the figure. Middle drag still moves the sheet.
-    if (hand && !m.moment && target.closest(".dapple-stage") && (accepts?.pointer?.includes("drag") || accepts?.pinch)) return;
+    if (hand && target.closest(".dapple-stage") && (accepts?.pointer?.includes("drag") || accepts?.pinch)) return;
     // The hand leaves the drawing's own controls to them.
     if (hand && phase === "down" && (e.target as Element).closest?.(".figure-host input, .figure-host button, .figure-host select, .figure-host label, .figure-host a") != null) return;
     // Capturing would take the click from the drawing: the hand captures only once it drags (other tools at once).
@@ -183,7 +205,9 @@ function Stage({ m, d, shownMarks }: { m: Model; d: D; shownMarks: Shown[] }): J
       handDown.current = null;
     }
     const [x, y] = toStage(e);
-    d({ type: "pointer", phase, x, y, t: now(), button: e.button, shift: e.shiftKey });
+    // A mark begun while the figure plays keeps the tick it was begun at.
+    const playing = phase === "down" && !hand ? playingNow() : null;
+    d({ type: "pointer", phase, x, y, t: now(), button: e.button, shift: e.shiftKey, ...(playing === null ? {} : { playing }) });
   };
   useEffect(() => {
     const el = ref.current;
@@ -227,7 +251,7 @@ function Stage({ m, d, shownMarks }: { m: Model; d: D; shownMarks: Shown[] }): J
         <div class="base" style={{ background: kind.base.color }} />
       </div>
       {/* In the stage, not the sheet: a drawing that draws the view itself is the stage's size; the host places each figure. */}
-      {m.layersShown.render && shownFigure?.version && <FigureHost figure={shownFigure} moment={past ? null : m.moment} history={!!past} medium={mediumOf(info)} width={info.width} height={info.height} view={m.view} stage={m.stage} d={d} />}
+      {m.layersShown.render && shownFigure?.version && <FigureHost figure={shownFigure} start={past ? null : startSpec(m, shownFigure)} startGen={m.startGen} history={!!past} medium={mediumOf(info)} width={info.width} height={info.height} view={m.view} stage={m.stage} d={d} />}
       <div class="sheet over" style={{ width: `${info.width}px`, height: `${info.height}px`, transform: `translate(${m.view.x}px, ${m.view.y}px) scale(${scale})` }}>
         {m.labelDraft !== null && (
           // Keyed by place, so each draft is its own input and its blur names it.
@@ -400,6 +424,8 @@ function Toolbar({ m, d }: { m: Model; d: D }): JSX.Element {
           </button>
         </div>
       </div>
+      {/* The figure's own parameters, when it declares any: they scroll in their own area, the tools above stay put. */}
+      <ParamsPanel decl={(m.past?.figure ?? m.work!.figure).manifest?.accepts?.params} />
     </div>
   );
 }
@@ -468,14 +494,28 @@ function AgentBody({ msg, focus, d, numbers, hover }: { msg: MessageEntry; focus
   );
 }
 
-function MessageView({ msg, focus, d, numbers, hover, shown }: { msg: MessageEntry; focus: boolean; d: D; numbers: ReadonlyMap<string, number>; hover: string | null; shown: boolean }): JSX.Element {
+/** A mark's chip text: its number and name, and the tick it was made at when that is not the message's. */
+function chipText(n: number | undefined, mark: Mark | undefined, msg: Pick<MessageEntry, "figure">): string {
+  const tick = mark?.tick !== undefined && mark.tick !== msg.figure?.tick ? ` @${mark.tick}` : "";
+  return `${n ?? ""} ${chipName(mark?.shape)}${tick}`;
+}
+
+function MessageView({ msg, focus, d, numbers, hover, shown, decl }: { msg: MessageEntry; focus: boolean; d: D; numbers: ReadonlyMap<string, number>; hover: string | null; shown: boolean; decl: Record<string, { label?: string; default?: unknown }> | undefined }): JSX.Element {
   const marked = msg.marks.length > 0;
   return (
     <div class={`message by-${msg.by}`} data-message={msg.id} onMouseEnter={marked && focus ? () => d({ type: "hoverMessage", message: msg.id }) : undefined} onMouseLeave={marked && focus ? () => d({ type: "hoverMessage", message: null }) : undefined}>
       <div class="who">
         {/* A message an agent wrote for the person is never shown as the person's own. */}
         {author(msg) === "agent" ? "agent" : author(msg) === "person" ? "you" : <span class="via-tag">studio agent, for you</span>}
-        {msg.moment && <span class="spoken-tag">moment · {msg.moment}</span>}
+        {/* The figure's state when this was sent: click to bring the figure back to it. */}
+        {msg.figure !== undefined && (
+          <button class="figure-tag" data-figure-tag={msg.id} title={`${describeFigure(msg.figure)}, seed ${msg.figure.seed}. Click to return the figure to this state.`} onClick={(e) => {
+            e.stopPropagation();
+            d({ type: "start", start: { message: msg.id } });
+          }}>
+            {describeFigure(msg.figure, { decl, max: 2 }) || "figure state"}
+          </button>
+        )}
         {marked && focus && (
           <button class={`marks-toggle ${shown ? "on" : ""}`} title={shown ? "Hide this message's marks on the picture" : "Keep this message's marks on the picture"} onClick={(e) => {
             e.stopPropagation();
@@ -499,8 +539,8 @@ function MessageView({ msg, focus, d, numbers, hover, shown }: { msg: MessageEnt
           if ("mark" in p) {
             const mark = msg.marks.find((k) => k.id === p.mark);
             return (
-              <span key={i} class={`chip ${focus ? "lit" : ""} ${hover === p.mark ? "hot" : ""}`} title={mark?.shape.kind} onClick={() => mark !== undefined && d({ type: "showMark", mark: p.mark, shape: mark.shape })} onMouseEnter={() => d({ type: "hoverMark", mark: p.mark })} onMouseLeave={() => d({ type: "hoverMark", mark: null })}>
-                {numbers.get(p.mark)} {chipName(mark?.shape)}
+              <span key={i} class={`chip ${focus ? "lit" : ""} ${hover === p.mark ? "hot" : ""}`} title={mark?.tick === undefined ? mark?.shape.kind : `${mark.shape.kind}, made at tick ${mark.tick}`} onClick={() => mark !== undefined && d({ type: "showMark", mark: p.mark, shape: mark.shape })} onMouseEnter={() => d({ type: "hoverMark", mark: p.mark })} onMouseLeave={() => d({ type: "hoverMark", mark: null })}>
+                {chipText(numbers.get(p.mark), mark, msg)}
               </span>
             );
           }
@@ -631,8 +671,9 @@ function ChatView({ t, d, m, breaks }: { t: Thread | undefined; d: D; m: Model; 
   if (t === undefined) return <div class="empty">Say what you want to make, or paint and point as you talk. The agent draws only what you describe.</div>;
   const chatNumbers = markNumbers(t.messages);
   const latest = latestExchange(t.messages);
+  const decl = m.work?.figure.manifest?.accepts?.params;
   const items = [
-    ...t.messages.map((msg) => ({ at: msg.at, el: <MessageView key={msg.id} msg={msg} focus={true} d={d} numbers={chatNumbers} hover={hover} shown={marksShown(m, msg, latest)} /> })),
+    ...t.messages.map((msg) => ({ at: msg.at, el: <MessageView key={msg.id} msg={msg} focus={true} d={d} numbers={chatNumbers} hover={hover} shown={marksShown(m, msg, latest)} decl={decl} /> })),
     // A break only where it divides the conversation: one before any message says nothing.
     ...breaks.filter((b) => b.at > t.messages[0]!.at).map((b) => ({ at: b.at, el: <AgentBreak key={`agent-${b.at}`} e={b} /> })),
     ...t.states.filter((s) => s.note !== undefined).map((s) => ({ at: s.at, el: <div key={`${s.at}-${s.action}`} class="state-note">{s.by === "agent" ? "agent" : "you"} · {s.action}: {s.note}</div> })),

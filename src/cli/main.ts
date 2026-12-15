@@ -14,8 +14,8 @@ import { MANIFEST, agentGuide, dappleBin, lastSnapshot, manifestAt, refreshManif
 import { basename, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
-import type { Action, MessageEntry, SeenView, Thread, Who } from "../shared/journal.js";
-import { author, authorLine, CHAT_THREAD, describeView, JournalError, markNumbers, openThreads, replyAction, transition, viewFlags } from "../shared/journal.js";
+import type { Action, FigureAt, InputLine, MessageEntry, ParamValues, SeenView, Thread, Who } from "../shared/journal.js";
+import { author, authorLine, CHAT_THREAD, describeFigure, describeView, JournalError, markNumbers, oneLine, openThreads, replayRecipe, replyAction, stateFlags, transition, viewFlags } from "../shared/journal.js";
 import { MarkupError, formatMessage, parseMarkup } from "../shared/markup.js";
 import { KINDS, kindOf } from "../shared/kinds.js";
 import {
@@ -48,7 +48,7 @@ The general chat is the thread "chat": answer it like any other (say --thread ch
 
 the agent's:
   wait [--timeout s]            block until a thread is open; print each open one as a JSON line, then exit
-  read [--json]                 the work, accepts, moments, guidance, open threads and history
+  read [--json]                 the work, accepts, parameters, presets, guidance, open threads and history
   thread <id> [--full]          one thread in full
   strokes <thread>              the thread's strokes and labels in full, as JSON to copy into the figure
   claim <thread>                open -> working
@@ -61,9 +61,14 @@ the agent's:
   progress <text> [--thread t]  what you are doing now (shown live)
   resize <W>x<H>                 change the logical size and source, checked and
                                 committed together
-  render [--moment name | [--inputs file.json] [--ticks N]]
+  render [--moment name | --message id [--mark n] | [--inputs file.json] [--ticks N] [--seed n]]
+         [--param name=value]...
          [--thread t] [--view "x y scale" [--size WxH]] [--out dir]
-                                render the preview and print the final snapshot path. --thread draws that
+                                render the preview and print the final snapshot path. --moment renders a
+                                preset (a moment in dapple.json). --message renders the figure as the person
+                                had it when they sent that message (its tick, seed, parameters and recorded
+                                inputs, and its view for a drawing that draws views); with --mark n, as it was
+                                at the tick mark n was made. --param sets a starting parameter. --thread draws that
                                 thread's marks (strokes too) over it, numbered as the person sees them.
                                 --view renders a drawing that draws views (a text param "view") as seen
                                 from work point x,y at the top left, scale screen px per work unit, in a
@@ -119,7 +124,7 @@ export function commitSubject(text: string): string {
 
 function threadLine(t: Thread): string {
   const last = t.messages.at(-1);
-  return JSON.stringify({ thread: t.id, state: t.state, title: t.title, ...(last ? { last: { by: authorLine(last), text: formatMessage(last), ...(last.moment && { moment: last.moment }), ...(last.speech !== undefined && last.speech.stt !== "live" ? { heardLive: last.speech.live } : {}), ...(last.by === "person" && last.view !== undefined ? { seenAt: describeView(last.view), renderSeen: `codapple render ${viewFlags(last.view)}` } : {}) } } : {}) });
+  return JSON.stringify({ thread: t.id, state: t.state, title: t.title, ...(last ? { last: { by: authorLine(last), text: formatMessage(last), ...(last.figure !== undefined && { figure: describeFigure(last.figure), renderFigure: `codapple render ${stateFlags(last.id)}` }), ...(last.speech !== undefined && last.speech.stt !== "live" ? { heardLive: last.speech.live } : {}), ...(last.by === "person" && last.view !== undefined ? { seenAt: describeView(last.view), renderSeen: `codapple render ${viewFlags(last.view)}` } : {}) } } : {}) });
 }
 
 /** For a spoken message: the browser's live transcript, a second hearing of the same words (where it differs, one of them misheard). */
@@ -134,11 +139,47 @@ function seenAt(m: MessageEntry): string {
   return `\n      (seen at ${describeView(m.view)}; to see it: codapple render ${viewFlags(m.view)})`;
 }
 
+/**
+ * The figure's state when the person sent a message, and each mark made at another tick, with the renders that
+ * reproduce them. The words are the page's and the recording's, not the person's.
+ */
+function figureAt(m: MessageEntry, numbers: ReadonlyMap<string, number>): string {
+  const f = m.figure;
+  if (m.by !== "person" || f === undefined) return "";
+  const r = f.replay;
+  const notes = [
+    ...(r.exact ? [] : ["the render is one tick later than what was on screen"]),
+    ...(r.tooLarge === undefined ? [] : [`its recorded inputs were too large to keep (${Math.round(r.tooLarge / 1024)} KB), so the render runs the ticks without them`]),
+    ...(r.dropped === undefined ? [] : [`${r.dropped} pointer inputs are left out (they depend on the person's window)`]),
+  ];
+  // The page's record, set apart from what was said: every value from the figure is on one line.
+  const lines = [`\n      (figure state, recorded by the page: ${describeFigure(f) || "as it starts"}, seed ${f.seed}; to see it: codapple render ${stateFlags(m.id)}${notes.length > 0 ? `; ${notes.join("; ")}` : ""})`];
+  for (const k of m.marks) {
+    if (k.tick === undefined || k.tick === f.tick) continue;
+    const n = numbers.get(k.id);
+    const params = k.params === undefined ? "" : `, with ${Object.entries(k.params).map(([name, v]) => `${oneLine(name)}=${oneLine(String(v))}`).join(" ")}`;
+    // A mark made after the tick the message was sent on (the person went back before sending) is past what was recorded.
+    const see = f.tick !== undefined && k.tick > f.tick ? "the message was sent from an earlier tick, so its recording does not reach it" : `to see it then: codapple render ${stateFlags(m.id, n)}`;
+    lines.push(`\n      (mark ${n} was made at tick ${k.tick}${params}; ${see})`);
+  }
+  return lines.join("");
+}
+
+/** A figure's declared parameters, one per line, as the person can set them. */
+export function paramLines(params: Record<string, { type: string; label?: string; hint?: string; panel?: boolean; min?: number; max?: number; step?: number; default?: unknown; options?: readonly string[] }> | undefined): string[] {
+  return Object.entries(params ?? {}).map(([name, p]) => {
+    const range = p.type === "number" ? ` ${p.min}..${p.max}${p.step === undefined ? "" : ` step ${p.step}`}` : p.type === "select" ? ` one of ${(p.options ?? []).join(", ")}` : "";
+    const shown = p.panel === false ? "not shown to the person" : "the person sets it in the sidebar";
+    const host = name === "view" && p.type === "text";
+    return `  ${name}: ${p.type}${range}${p.type === "button" ? "" : `, default ${JSON.stringify(p.default)}`}${p.label === undefined ? "" : `, labelled "${oneLine(p.label)}"`}${p.hint === undefined ? "" : ` (${oneLine(p.hint)})`}; ${host ? "set by the editor to the person's view" : shown}`;
+  });
+}
+
 function printThread(t: Thread, full: boolean): void {
   console.log(`\n${t.id} [${t.state}] ${t.title}`);
   const numbers = markNumbers(t.messages);
   const events = [
-    ...t.messages.map((m) => ({ at: m.at, line: `  ${authorLine(m)}: ${formatMessage(m, { full, numbers })}${heardLive(m)}${seenAt(m)}${m.moment ? " (moment " + JSON.stringify(m.moment) + ")" : ""}` })),
+    ...t.messages.map((m) => ({ at: m.at, line: `  ${authorLine(m)}: ${formatMessage(m, { full, numbers })}${heardLive(m)}${seenAt(m)}${figureAt(m, numbers)}` })),
     ...t.states.map((s) => ({ at: s.at, line: `  - ${s.by} ${s.action} -> ${s.to}${s.note ? `: ${s.note}` : ""}${s.commit ? ` @${s.commit.slice(0, 7)}` : ""}` })),
   ].sort((a, b) => a.at.localeCompare(b.at));
   for (const e of events) console.log(e.line);
@@ -209,9 +250,13 @@ function read(dir: string, json: boolean): void {
   else {
     console.log("\nEdit figure.ts and the authored fields of dapple.json. Keep hosts.codapple intact.");
     console.log("accepts:", JSON.stringify(manifest.accepts), "summary:", manifest.summary);
-    console.log("moments:", JSON.stringify(manifest.moments ?? {}), "preview:", manifest.preview ?? "(none)", "renderers:", JSON.stringify(manifest.renderers ?? {}));
+    const params = paramLines(manifest.accepts?.params);
+    console.log(params.length === 0 ? "parameters: none declared (accepts.params)" : `parameters (accepts.params; codapple render --param name=value starts a render with one set):\n${params.join("\n")}`);
+    const presets = Object.entries(manifest.moments ?? {});
+    console.log(presets.length === 0 ? "presets: none" : `presets (dapple.json moments; the person saves and chooses them on the page, and each is live there):\n${presets.map(([name, r]) => `  ${JSON.stringify(name)}: ${JSON.stringify(r)}${name === manifest.preview ? " (the preview)" : ""}`).join("\n")}`);
+    console.log("renderers:", JSON.stringify(manifest.renderers ?? {}));
     console.log(agentGuide());
-    console.log("Use codapple render --moment NAME or --inputs FILE [--ticks N]. Render refreshes dapple.json.");
+    console.log("Use codapple render --moment NAME (a preset), --message ID (the figure as the person had it) or --inputs FILE [--ticks N]. Render refreshes dapple.json.");
   }
   console.log(`render it: codapple render, then look at the PNG it prints; codapple render --thread <t> shows a thread's marks and strokes over it.`);
   const live = all.filter((t) => t.state !== "resolved");
@@ -267,10 +312,53 @@ export function parseView(text: string, size: string | undefined): SeenView {
   return { x: x!, y: y!, scale: scale!, width, height };
 }
 
-export function render(dir: string, opts: { out?: string; thread?: Thread; view?: SeenView; moment?: string; ticks?: string; inputs?: string; verify?: boolean } = {}): { snapshot: string; transcript: string; ok: boolean; output: string } {
+/** A mark of a message by the number the person sees on it. */
+function markNumbered(dir: string, a: { message: MessageEntry; n: number }) {
+  const { message, n } = a;
+  const thread = readThreads(dir).get(message.thread);
+  const numbers = markNumbers(thread?.messages ?? [message]);
+  const mark = message.marks.find((k) => numbers.get(k.id) === n);
+  if (mark === undefined) throw new UsageError(`message ${message.id} has no mark ${n}`);
+  if (mark.tick === undefined) throw new UsageError(`mark ${n} has no tick of its own: it was made at the message's state (codapple render --message ${message.id})`);
+  return mark;
+}
+
+/**
+ * The dapple run that replays a message's figure state (or a mark's tick): its recorded inputs up to the position,
+ * written beside the render, with the seed and starting params as flags. A mark's own params, where they differ and
+ * there are no recorded inputs to say so, start the run.
+ */
+export function stateRun(dir: string, a: { message: string; mark?: number }): { flags: string[]; view?: SeenView } {
+  const message = readJournal(dir).find((e): e is MessageEntry => e.type === "message" && e.id === a.message);
+  if (message === undefined) throw new UsageError(`no message ${a.message}`);
+  const f: FigureAt | undefined = message.figure;
+  if (f === undefined) throw new UsageError(`message ${a.message} has no figure state (it was sent on a still or an SVG, by an agent, or before states were kept)`);
+  const mark = a.mark === undefined ? undefined : markNumbered(dir, { message, n: a.mark });
+  if (mark?.tick !== undefined && f.tick !== undefined && mark.tick > f.tick) throw new UsageError(`mark ${a.mark} was made at tick ${mark.tick}, after the tick the message was sent on (${f.tick}): the person went back before sending, and the recording does not reach it. Render the message's own state, or --ticks ${mark.tick} for the ticks alone.`);
+  const recipe = replayRecipe(f, mark?.tick);
+  const timed = f.tick !== undefined;
+  const params: ParamValues = { ...recipe.params, ...(recipe.inputs === undefined ? mark?.params : {}) };
+  // (One word each: a negative seed or a value that starts with a dash is not read as a flag.)
+  const flags = [`--seed=${recipe.seed}`, ...Object.entries(params).map(([name, v]) => `--param=${name}=${String(v)}`), ...(timed ? [`--ticks=${recipe.at + 1}`] : [])];
+  if (recipe.inputs !== undefined) {
+    const file = join(dir, recipe.inputs);
+    if (!existsSync(file)) throw new UsageError(`the recorded inputs of message ${a.message} are missing (${recipe.inputs})`);
+    const lines = JSON.parse(readFileSync(file, "utf8")) as InputLine[];
+    // A timed run takes no input at or past its horizon; a run without time takes them in order, the first `at`.
+    let taken = 0;
+    const isInput = (e: InputLine): boolean => e.type !== "today" && e.type !== "clock-start" && e.type !== "motion";
+    const upTo = lines.filter((e) => (!isInput(e) ? true : timed ? (e.tick ?? 0) <= recipe.at : ++taken <= recipe.at));
+    const out = join(localDir(dir, "render"), `state-${a.message}${a.mark === undefined ? "" : `-mark${a.mark}`}-inputs.json`);
+    writeFileSync(out, JSON.stringify(upTo, null, 1) + "\n");
+    flags.push(`--inputs=${out}`);
+  }
+  return { flags, ...(message.view === undefined ? {} : { view: message.view }) };
+}
+
+export function render(dir: string, opts: { out?: string; thread?: Thread; view?: SeenView; moment?: string; ticks?: string; inputs?: string; verify?: boolean; message?: string; mark?: number; params?: string[]; seed?: string } = {}): { snapshot: string; transcript: string; ok: boolean; output: string } {
   const info = readInfo(dir);
   if (mediumOf(info) === "svg") {
-    if (opts.moment || opts.inputs || opts.ticks) throw new UsageError("a standalone SVG has no moments, inputs or ticks");
+    if (opts.moment || opts.inputs || opts.ticks || opts.message || opts.mark !== undefined || opts.params?.length || opts.seed) throw new UsageError("a standalone SVG has no presets, states, inputs, ticks or parameters");
     // A static SVG: rasterized in Chrome, the view and marks placed by codapple itself.
     const outDir = resolve(opts.out ?? join(localDir(dir, "render"), opts.view !== undefined ? "view" : opts.thread !== undefined ? "marked" : "latest"));
     mkdirSync(outDir, { recursive: true });
@@ -286,14 +374,23 @@ export function render(dir: string, opts: { out?: string; thread?: Thread; view?
     throw new UsageError(`cannot refresh or verify the figure manifest: ${String(error)}`);
   }
   const manifest = manifestAt(dir);
-  if (opts.view && manifest.accepts?.params?.view?.type !== "text") throw new UsageError("this figure does not draw views (no text setting accepts.params.view)");
-  const scripted = opts.inputs !== undefined || opts.ticks !== undefined;
-  if (opts.moment !== undefined && scripted) throw new UsageError("--moment replaces --inputs and --ticks");
-  const moment = opts.moment ?? (scripted ? undefined : manifest.preview);
+  const drawsView = manifest.accepts?.params?.view?.type === "text";
+  if (opts.view && !drawsView) throw new UsageError("this figure does not draw views (no text setting accepts.params.view)");
+  const scripted = opts.inputs !== undefined || opts.ticks !== undefined || opts.seed !== undefined;
+  if (opts.moment !== undefined && scripted) throw new UsageError("--moment replaces --inputs, --ticks and --seed");
+  if (opts.message !== undefined && (scripted || opts.moment !== undefined)) throw new UsageError("--message replaces --moment, --inputs, --ticks and --seed");
+  if (opts.mark !== undefined && opts.message === undefined) throw new UsageError("--mark goes with --message: the message the mark is in");
+  // A message's state: its own run, and for a drawing that draws views, the view it was sent from.
+  const state = opts.message === undefined ? undefined : stateRun(dir, { message: opts.message, ...(opts.mark === undefined ? {} : { mark: opts.mark }) });
+  if (state?.view !== undefined && drawsView && opts.view === undefined) opts = { ...opts, view: state.view };
+  const moment = opts.moment ?? (scripted || state !== undefined ? undefined : manifest.preview);
   const flags = [
-    ...(moment === undefined ? [] : ["--moment", moment]),
-    ...(opts.inputs === undefined ? [] : ["--inputs", resolve(opts.inputs)]),
-    ...(opts.ticks === undefined ? [] : ["--ticks", opts.ticks]),
+    ...(moment === undefined ? [] : [`--moment=${moment}`]),
+    ...(state?.flags ?? []),
+    ...(opts.inputs === undefined ? [] : [`--inputs=${resolve(opts.inputs)}`]),
+    ...(opts.ticks === undefined ? [] : [`--ticks=${opts.ticks}`]),
+    ...(opts.seed === undefined ? [] : [`--seed=${opts.seed}`]),
+    ...(opts.params ?? []).map((p) => `--param=${p}`),
   ];
   const run = (folder: string, out: string) => {
     const r = spawnSync(process.execPath, [dappleBin, "run", folder, "--out", out, ...flags], { encoding: "utf8" });
@@ -394,6 +491,10 @@ export async function main(argv: string[]): Promise<void> {
       inputs: { type: "string" },
       ticks: { type: "string" },
       moment: { type: "string" },
+      message: { type: "string" },
+      mark: { type: "string" },
+      seed: { type: "string" },
+      param: { type: "string", multiple: true },
       full: { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
@@ -542,7 +643,8 @@ export async function main(argv: string[]): Promise<void> {
       return;
     case "render": {
       const view = v.view === undefined ? undefined : parseView(v.view, v.size);
-      const r = render(dir, { ...(v.moment !== undefined && { moment: v.moment }), ...(v.inputs !== undefined && { inputs: v.inputs }), ...(v.ticks !== undefined && { ticks: v.ticks }), ...(v.out === undefined ? {} : { out: v.out }), ...(v.thread === undefined ? {} : { thread: findThread(dir, v.thread) }), ...(view === undefined ? {} : { view }) });
+      if (v.mark !== undefined && !/^\d+$/.test(v.mark)) throw new UsageError(`--mark takes a mark's number, as in --mark 3; not ${v.mark}`);
+      const r = render(dir, { ...(v.message !== undefined && { message: v.message }), ...(v.mark !== undefined && { mark: Number(v.mark) }), ...(v.param !== undefined && { params: v.param }), ...(v.seed !== undefined && { seed: v.seed }), ...(v.moment !== undefined && { moment: v.moment }), ...(v.inputs !== undefined && { inputs: v.inputs }), ...(v.ticks !== undefined && { ticks: v.ticks }), ...(v.out === undefined ? {} : { out: v.out }), ...(v.thread === undefined ? {} : { thread: findThread(dir, v.thread) }), ...(view === undefined ? {} : { view }) });
       if (!r.ok) {
         console.error(r.output);
         process.exitCode = 1;

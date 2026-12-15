@@ -66,7 +66,110 @@ export function shapeCenter(s: Shape): Vec2 {
  * lasted while words were said becomes a span: the mark where it began, an
  * end part where it ended.
  */
-export type Mark = { id: string; shape: Shape; t?: number; end?: number };
+export type Mark = {
+  id: string;
+  shape: Shape;
+  t?: number;
+  end?: number;
+  /** Made while the figure was playing: the tick it was at when the gesture began. */
+  tick?: number;
+  /** With `tick`: the param values then, when they differ from the message's. */
+  params?: ParamValues;
+};
+
+/** A figure's param values by name (never the host-owned \`view\`). */
+export type ParamValues = Record<string, number | boolean | string>;
+
+/**
+ * The state of the live figure a message was sent on (DESIGN.md, "Presets,
+ * time and state"). `tick` and `paused` only for a figure with time. `preset`:
+ * the state was exactly that preset. `replay` is the recipe that reaches the
+ * state again (a dapple moment's fields): the params the run started with, the
+ * position `at`, and the recorded inputs, saved as a file in the work.
+ */
+export type FigureAt = {
+  seed: number;
+  tick?: number;
+  paused?: boolean;
+  params: ParamValues;
+  preset?: string;
+  replay: {
+    at: number;
+    /** False when the replay is one tick later than the state (inputs made while it waited at this tick, or tick 0). */
+    exact: boolean;
+    params: ParamValues;
+    /** The recorded inputs, a path in the work; absent when there were none. */
+    inputs?: string;
+    /** The recording was larger than the server keeps: its size in bytes. The replay is then the ticks alone, with the params of the state as starting params. */
+    tooLarge?: number;
+    /** Pointer, wheel and pinch inputs left out, for a figure that draws the view: they depend on the window they were made in. */
+    dropped?: number;
+  };
+};
+
+/** One recorded input line (dapple's inputs file). */
+export type InputLine = { type: string; tick?: number; name?: string; [key: string]: unknown };
+
+/**
+ * The inputs a replay can use anywhere. A figure that draws the view takes its pointer in window pixels and is told
+ * the view as a param, so for one those lines are left out (`dropped` counts the pointer, wheel and pinch lines).
+ */
+export function portableInputs(inputs: readonly InputLine[], drawsView: boolean): { inputs: InputLine[]; dropped: number } {
+  if (!drawsView) return { inputs: [...inputs], dropped: 0 };
+  // (Only a text param \`view\` is the editor's; inputs-file lines carry the value's type.)
+  const pointer = (e: InputLine): boolean => e.type.startsWith("mouse") || e.type === "wheel" || e.type === "pinch";
+  return { inputs: inputs.filter((e) => !pointer(e) && !(e.type === "param" && e.name === "view")), dropped: inputs.filter(pointer).length };
+}
+
+/** A param's value as a short word: "on", "off", a number, a choice. */
+function valueText(v: number | boolean | string): string {
+  return typeof v === "boolean" ? (v ? "on" : "off") : typeof v === "number" ? String(Math.round(v * 1000) / 1000) : v === "" ? '""' : oneLine(v);
+}
+
+/** Text from a figure (a param's value or label, a preset's name) on one line, so it cannot pass for a line of the conversation. */
+export function oneLine(text: string): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > 80 ? `${flat.slice(0, 79)}…` : flat;
+}
+
+/** What a param is called on the page: its label, or its name. */
+type Named = Record<string, { label?: string; default?: unknown } | undefined>;
+
+/**
+ * A figure state in a few words, for the tag on a message: "storm" (a preset), or "tick 240 · paused · winds on".
+ * Only params that differ from their defaults are named (all of them without `decl`), at most `max`.
+ */
+export function describeFigure(f: FigureAt, opts: { decl?: Named | undefined; max?: number } = {}): string {
+  const changed = Object.entries(f.params ?? {}).filter(([name, v]) => opts.decl === undefined || opts.decl[name]?.default !== v);
+  const max = opts.max ?? changed.length;
+  const params = changed.slice(0, max).map(([name, v]) => `${oneLine(opts.decl?.[name]?.label ?? name)} ${valueText(v)}`);
+  if (changed.length > max) params.push(`+${changed.length - max}`);
+  return [...(f.preset === undefined ? [] : [`preset ${oneLine(f.preset)}`]), ...(f.tick === undefined ? [] : [`tick ${f.tick}`, f.paused === true ? "paused" : "playing"]), ...params].join(" · ");
+}
+
+/**
+ * The recipe that replays a message's figure state (a dapple moment's fields; `inputs` a path in the work), or the
+ * state at the tick a mark was made. A timed replay stops at `at`, having run `at + 1` ticks: a mark made at tick T
+ * is the run of T ticks. Without the recorded inputs (too large to keep), the ticks alone from the state's params.
+ */
+export function replayRecipe(f: FigureAt, markTick?: number): { seed: number; at: number; params: ParamValues; inputs?: string } {
+  const r = f.replay;
+  const at = f.tick === undefined ? r.at : markTick === undefined ? (r.tooLarge === undefined ? r.at : Math.max(0, f.tick - 1)) : Math.max(0, markTick - 1);
+  return { seed: f.seed, at, params: r.tooLarge === undefined ? r.params : f.params, ...(r.inputs === undefined ? {} : { inputs: r.inputs }) };
+}
+
+/** A view as the model holds it (the sheet's offset in screen pixels), from a figure's \`view\` param "x y scale"; null when it is not one. */
+export function viewFromParam(param: unknown): { x: number; y: number; scale: number } | null {
+  if (typeof param !== "string") return null;
+  const [x, y, scale] = param.trim().split(/\s+/).map(Number);
+  if (x === undefined || y === undefined || scale === undefined || ![x, y, scale].every(Number.isFinite) || scale <= 0) return null;
+  return { scale, x: -x * scale + 0, y: -y * scale + 0 };
+}
+
+/** The `codapple render` flags that render a message's figure state, or a mark's (by its number) when it was made at another tick. */
+export function stateFlags(message: string, mark?: number): string {
+  return `--message ${message}${mark === undefined ? "" : ` --mark ${mark}`}`;
+}
 
 /**
  * One piece of a message: words, a mark (by id), the end of a mark's span (the
@@ -101,8 +204,8 @@ export type MessageEntry = Base & {
   speech?: Speech;
   /** What the person was looking at when they sent it (`SeenView`); missing in messages from before views were kept. */
   view?: SeenView;
-  /** Named snapshot visible when this message was sent. */
-  moment?: string;
+  /** The live figure's state when this message was sent (a dapple figure's; missing in older messages). */
+  figure?: FigureAt;
   /** Written by the studio's agent on the person's behalf (`codapple studio tell`), not typed by them. */
   via?: "studio";
 };

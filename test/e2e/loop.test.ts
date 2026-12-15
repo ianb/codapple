@@ -196,7 +196,7 @@ test("talk, point and paint: the recording is transcribed, the point set among t
   }
 });
 
-test("a button and pointer release wake the mount, its moment replays, and a message remembers it", async () => {
+test("a button and pointer release wake the mount, its preset starts it live, and a message remembers it", async () => {
   const { writeFileSync } = await import("node:fs");
   const { refreshManifest, manifestAt } = await import("../../src/node/figure.js");
   const { readJournal } = await import("../../src/node/work.js");
@@ -226,30 +226,36 @@ export function draw(d: DrawTools<typeof accepts>, m: Model) {
   try {
     const { page } = browser;
     await settled(page);
-    await page.locator(".figure-controls .dapple-toolbar").waitFor();
+    await page.locator(".figure-controls [data-time]").waitFor();
+    assert.equal(await page.locator(".dapple-toolbar, .dapple-params").count(), 0);
     await page.getByText("up · keys: r", { exact: true }).waitFor();
     await page.getByText("At rest", { exact: true }).waitFor();
-    await page.getByRole("button", { name: "Light", exact: true }).click();
+    // The figure's button is in the sidebar, with the tools.
+    await page.locator(".toolbar [data-param=light]").click();
     await page.locator(".figure-controls output").filter({ hasText: "true" }).waitFor();
     await page.getByText("At rest", { exact: true }).waitFor();
     if (SHOTS !== undefined) await page.screenshot({ path: join(SHOTS, "light-live.png") });
-    page.once("dialog", dialog => void dialog.accept("Lit"));
-    await page.getByRole("button", { name: "Keep moment" }).click();
-    // selectOption waits for the option's value, which can come from its text alone.
-    const menu = page.getByLabel("Moment", { exact: true });
-    await menu.selectOption({ value: "Lit" });
+    await page.locator(".preset-name").fill("Lit");
+    await page.locator(".preset-save").click();
+    const live = (): Promise<{ preset: string | null; tick: number } | null> => page.evaluate(() => (window as unknown as { codapple: { figure: () => { preset: string | null; tick: number } | null } }).codapple.figure());
+    await page.waitForFunction(() => (window as unknown as { codapple: { figure: () => { preset: string | null } | null } }).codapple.figure()?.preset === "Lit");
     const moment = manifestAt(dir).moments!.Lit!;
     assert.ok(moment.at! >= 7);
     assert.match(readFileSync(join(dir, moment.inputs!), "utf8"), /"button"/);
-    await page.locator('.figure-layer:not(.incoming) img[alt="Snapshot of Lit"]').waitFor();
-    assert.equal(await page.locator(".figure-controls .dapple-toolbar").count(), 0);
-    if (SHOTS !== undefined) await page.screenshot({ path: join(SHOTS, "light-snapshot.png") });
+    // The preset is the live figure, at the saved tick: no snapshot image.
+    assert.equal(await page.locator(".figure-layer img").count(), 0);
+    assert.equal((await live())?.tick, moment.at! + 1);
+    assert.equal(await page.getByLabel("Preset", { exact: true }).inputValue(), "Lit");
+    if (SHOTS !== undefined) await page.screenshot({ path: join(SHOTS, "light-preset.png") });
     await drive(page, [{ clickOn: "[data-segment='0']" }, { type: "Like this" }, { key: "Enter" }]);
     await page.locator(".chat .message.by-person").waitFor();
     const latest = readJournal(dir).findLast(e => e.type === "message");
-    assert.equal(latest?.moment, "Lit");
-    await menu.selectOption({ value: "" });
-    await page.locator(".figure-controls .dapple-toolbar").waitFor();
+    assert.equal(latest?.figure?.preset, "Lit");
+    await page.getByLabel("Preset", { exact: true }).selectOption({ value: "@start" });
+    await page.waitForFunction(() => {
+      const f = (window as unknown as { codapple: { figure: () => { preset: string | null; tick: number } | null } }).codapple.figure();
+      return f !== null && f.preset === null && f.tick === 0;
+    });
     // The view re-renders on the next animation frame: wait for use mode before the click.
     await drive(page, [{ clickOn: tool({ mode: "pan" }) }, { waitFor: ".stage.use .dapple-canvas" }, { click: [250, 150] }]);
     await page.locator(".figure-controls output").filter({ hasText: "true" }).waitFor();

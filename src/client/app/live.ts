@@ -1,0 +1,107 @@
+// The live figure on show, for the parts of the page outside the figure host:
+// the time bar and the sidebar's parameters drive it through dapple's mount
+// handle, and a message or a mark asks what state it is in. The figure is
+// state outside the model (as the clock is): what the model needs of it comes
+// in on messages (a mark's tick) or is added as a message is posted.
+import type { MountHandle } from "@ianb/dapple/browser";
+import { useEffect, useState } from "preact/hooks";
+import type { InputLine, ParamValues, SeenView } from "../../shared/journal.js";
+import { portableInputs, viewParam } from "../../shared/journal.js";
+import type { PostFigure, SavePreset } from "../../shared/protocol.js";
+
+export type Live = {
+  handle: MountHandle;
+  /** The figure build on show. */
+  version: string;
+  /** It has time: a tick, play and pause. */
+  timed: boolean;
+  /** It draws the editor's view (a text param \`view\`): its pointer inputs are in window pixels. */
+  drawsView: boolean;
+  /** The preset it was started at, while its state is still exactly that; else null. */
+  preset: string | null;
+  /** The tick it started at: once time has moved from there it is no longer at its preset. */
+  startedAt: number;
+};
+
+let current: Live | null = null;
+
+export function setLive(live: Live | null): void {
+  current = live;
+}
+
+export function getLive(): Live | null {
+  return current;
+}
+
+/** Param values without the host-owned \`view\` (a text param: one of another type called view is the figure's own). */
+export function ownParams(values: Readonly<Record<string, unknown>>): ParamValues {
+  const out: ParamValues = {};
+  for (const [name, v] of Object.entries(values)) if (!(name === "view" && typeof v === "string") && (typeof v === "number" || typeof v === "boolean" || typeof v === "string")) out[name] = v;
+  return out;
+}
+
+/** The preset the figure is exactly at: the one it started at, while time has not moved and nothing was done to it. */
+export function presetOf(live: Live | null): string | null {
+  return live === null || live.preset === null || live.handle.tick !== live.startedAt ? null : live.preset;
+}
+
+/** Lines of an inputs file that are inputs (not the date, clock start or motion setting it opens with). */
+const isInput = (e: InputLine): boolean => e.type !== "today" && e.type !== "clock-start" && e.type !== "motion";
+
+/** The state of the figure on show, to send with a message; null when there is none (an SVG drawing, history, not yet running). */
+export function figureNow(): PostFigure | null {
+  const live = current;
+  const rec = live?.handle.recording();
+  if (live == null || rec === undefined) return null;
+  const { inputs, dropped } = portableInputs(rec.inputs as InputLine[], live.drawsView);
+  return {
+    seed: rec.seed,
+    ...(live.timed ? { tick: rec.tick, paused: live.handle.paused } : {}),
+    params: ownParams(live.handle.params),
+    ...(presetOf(live) === null ? {} : { preset: live.preset as string }),
+    replay: { at: live.timed ? rec.at : inputs.filter(isInput).length, exact: rec.exact, params: ownParams(rec.params), inputs, ...(dropped > 0 ? { dropped } : {}) },
+  };
+}
+
+/** For a mark being made: the tick and params now, when the figure has time and is playing (paused, the message's state covers every mark). */
+export function playingNow(): { tick: number; params: ParamValues } | null {
+  const live = current;
+  if (live === null || !live.timed || live.handle.paused || live.handle.seed === undefined) return null;
+  return { tick: live.handle.tick, params: ownParams(live.handle.params) };
+}
+
+/**
+ * The figure's state as a preset to save. A figure without time whose every recorded input set a param it is not
+ * notified of is saved as its param values alone (no inputs file): the values are the whole state. A figure that
+ * draws the view saves the view as its \`view\` param, without its window-bound pointer inputs.
+ */
+export function presetNow(name: string, a: { seen: SeenView | null; notified: (param: string) => boolean }): (SavePreset & { exact: boolean; dropped: number }) | null {
+  const live = current;
+  const rec = live?.handle.recording();
+  if (live == null || rec === undefined) return null;
+  const { inputs, dropped } = portableInputs(rec.inputs as InputLine[], live.drawsView);
+  const view = live.drawsView && a.seen !== null ? { view: viewParam(a.seen) } : {};
+  const made = inputs.filter(isInput);
+  if (!live.timed && made.every((e) => e.type === "param" && e.name !== undefined && !a.notified(e.name))) {
+    return { version: live.version, name, seed: rec.seed, params: { ...ownParams(live.handle.params), ...view }, inputs: inputs.filter((e) => !isInput(e) && e.type !== "today"), exact: true, dropped };
+  }
+  return { version: live.version, name, seed: rec.seed, ...(live.timed ? { at: rec.at } : {}), params: { ...ownParams(rec.params), ...view }, inputs, exact: rec.exact, dropped };
+}
+
+/** Read something of the live figure every animation frame; the component redraws when `same` says it changed. */
+export function useLive<T>(read: (live: Live | null) => T, same: (a: T, b: T) => boolean): T {
+  const [value, setValue] = useState<T>(() => read(current));
+  useEffect(() => {
+    let last = value;
+    let frame = requestAnimationFrame(function poll() {
+      const next = read(current);
+      if (!same(last, next)) {
+        last = next;
+        setValue(next);
+      }
+      frame = requestAnimationFrame(poll);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  return value;
+}

@@ -2,7 +2,7 @@
 // over one EventSource (`GET /events`); the page sends requests as JSON POSTs.
 // Shared so both sides type-check against the same shapes.
 import type { Manifest } from "@ianb/dapple/headless";
-import type { Entry, Mark, Part, SeenView, Speech } from "./journal.js";
+import type { Entry, FigureAt, InputLine, Mark, ParamValues, Part, SeenView, Speech } from "./journal.js";
 import type { WorkInfo } from "./work.js";
 
 export type Commit = { sha: string; at: string; subject: string };
@@ -14,7 +14,17 @@ export type Commit = { sha: string; at: string; subject: string };
  * latest edit fails to build, and the last good version stays shown.
  */
 export type FigureState = { version: string; error?: string; manifest?: Manifest };
-export type Recording = { version: string; name: string; completedTicks: number; seed: number; inputs: { type: string; tick?: number; [key: string]: unknown }[] };
+/**
+ * A preset to save (a dapple manifest moment): the figure build it was recorded on, its name, and the recipe:
+ * seed, position, starting params (with \`view\` for a figure that draws the view) and recorded inputs.
+ */
+/** A preset to delete, by name, on the figure build the page has. */
+export type DeletePreset = { version: string; name: string };
+
+export type SavePreset = { version: string; name: string; seed: number; at?: number; params: ParamValues; inputs: InputLine[] };
+
+/** The figure state the page sends with a message: \`FigureAt\`, its recorded inputs as lines (the server saves them as a file). */
+export type PostFigure = Omit<FigureAt, "replay"> & { replay: Omit<FigureAt["replay"], "inputs" | "tooLarge"> & { inputs: InputLine[] } };
 
 /** A model the agent can run on; id "" is the engine's own default. */
 export type AgentModel = { id: string; label: string };
@@ -47,7 +57,7 @@ export type ServerEvent =
   /** A development tool asks the page for its state; the page answers with POST /api/dev/answer. */
   | { type: "dev-request"; id: string; what: "state" | "log" };
 
-export type PostMessage = { thread?: string; parts: Part[]; marks: Mark[]; speech?: Speech; moment?: string; view?: SeenView };
+export type PostMessage = { thread?: string; parts: Part[]; marks: Mark[]; speech?: Speech; figure?: PostFigure; view?: SeenView };
 export type PostAction = { thread: string; action: "accept" | "close" };
 
 /** One word of a transcript with its time in ms from the recording's start. */

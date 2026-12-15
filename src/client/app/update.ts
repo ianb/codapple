@@ -3,12 +3,12 @@
 // come from the session and a counter), so a page's log replays to the same
 // state in Node and in a browser.
 import type { Mark, SeenView, Shape, Vec2 } from "../../shared/journal.js";
-import { CHAT_THREAD, shapeCenter } from "../../shared/journal.js";
+import { CHAT_THREAD, shapeCenter, viewFromParam } from "../../shared/journal.js";
 import { KINDS } from "../../shared/kinds.js";
 import type { FigureState, TranscribeResult, WorkSnapshot } from "../../shared/protocol.js";
 import type { Stroke } from "../../shared/work.js";
 import { interleave, spreadWords } from "../../shared/voice.js";
-import type { Composer, Effect, MarkShape, Model, Msg, Recording, Segment } from "./model.js";
+import type { Composer, Effect, MarkShape, Model, Msg, Playing, Recording, Segment, Start } from "./model.js";
 import { EMPTY_COMPOSER, composerParts } from "./model.js";
 
 /** A press that moves less than this (screen px at scale 1) is a point, not a path. */
@@ -71,8 +71,8 @@ function withWork(m: Model, f: (w: WorkSnapshot) => WorkSnapshot): Model {
 }
 
 /** Add a mark to the composer; `t` and `end` are page-clock times of the gesture, kept relative to the recording while talking. */
-function addMark(m: Model, shape: Shape, t: number, end?: number): Result {
-  const [model, fx] = addMarkTo(m, shape, t, end);
+function addMark(m: Model, shape: Shape, t: number, end?: number, playing?: Playing): Result {
+  const [model, fx] = addMarkTo(m, shape, t, end, playing);
   return [changed(m, model), fx];
 }
 
@@ -88,27 +88,29 @@ export function sameMessage(a: Composer, b: Composer): boolean {
   return a.segments === b.segments && a.marks === b.marks;
 }
 
-function addMarkTo(m: Model, shape: Shape, t: number, end?: number): Result {
+function addMarkTo(m: Model, shape: Shape, t: number, end?: number, playing?: Playing): Result {
   const [id, m2] = fresh(m, "k");
   const c = m2.composer;
   const r = c.recording;
   // A point is a moment (when it was let go), not a span; strokes, paths and arrows last from press to release.
   const moment = shape.kind === "point" && end !== undefined ? end : t;
   const until = shape.kind === "point" ? undefined : end;
-  const mark: Mark = { id, shape, ...(r !== null ? { t: Math.max(0, moment - r.startedAt), ...(until === undefined ? {} : { end: Math.max(0, until - r.startedAt) }) } : {}) };
+  // Made while the figure played: the tick and params it was at when the gesture began.
+  const at = playing === undefined ? {} : { tick: playing.tick, params: playing.params };
+  const mark: Mark = { id, shape, ...at, ...(r !== null ? { t: Math.max(0, moment - r.startedAt), ...(until === undefined ? {} : { end: Math.max(0, until - r.startedAt) }) } : {}) };
   if (c.recording !== null) return [{ ...m2, composer: { ...c, marks: [...c.marks, mark] } }, []];
   // Typed: the mark goes where the caret is (at the end when there is none), and the caret follows it.
-  const at = c.caret !== null && c.caret.index < c.segments.length ? c.caret : null;
-  const seg = at === null ? undefined : c.segments[at.index];
-  if (at === null || seg === undefined || !("text" in seg)) {
+  const caret = c.caret !== null && c.caret.index < c.segments.length ? c.caret : null;
+  const seg = caret === null ? undefined : c.segments[caret.index];
+  if (caret === null || seg === undefined || !("text" in seg)) {
     const segments: Segment[] = [...c.segments, { mark: id }, { text: " " }];
     return [{ ...m2, composer: { ...c, marks: [...c.marks, mark], segments, caret: { index: segments.length - 1, offset: 1 }, gen: c.gen + 1 } }, [{ type: "focusComposer" }]];
   }
-  const before = seg.text.slice(0, at.offset);
-  const after = seg.text.slice(at.offset);
+  const before = seg.text.slice(0, caret.offset);
+  const after = seg.text.slice(caret.offset);
   const rest = after.startsWith(" ") ? after : ` ${after}`;
-  const segments: Segment[] = [...c.segments.slice(0, at.index), { text: before }, { mark: id }, { text: rest }, ...c.segments.slice(at.index + 1)];
-  return [{ ...m2, composer: { ...c, marks: [...c.marks, mark], segments, caret: { index: at.index + 2, offset: 1 }, gen: c.gen + 1 } }, [{ type: "focusComposer" }]];
+  const segments: Segment[] = [...c.segments.slice(0, caret.index), { text: before }, { mark: id }, { text: rest }, ...c.segments.slice(caret.index + 1)];
+  return [{ ...m2, composer: { ...c, marks: [...c.marks, mark], segments, caret: { index: caret.index + 2, offset: 1 }, gen: c.gen + 1 } }, [{ type: "focusComposer" }]];
 }
 
 function shapeOf(kind: MarkShape, points: Vec2[], slop: number): Shape {
@@ -131,8 +133,11 @@ export function update(m: Model, msg: Msg): Result {
           const sameWork = m.workId === e.work.id;
           const tool = m.tool.mode === "paint" && kind !== null && !kind.layers.some((l) => l.id === (m.tool as { layer: string }).layer) ? { mode: "paint" as const, layer: kind.layers[0]!.id, erase: false } : m.tool;
           // A half-written message kept across a reload stays, if it was written on this work.
-          const fresh = sameWork ? m : { ...m, moment: null, figureRun: null, composer: EMPTY_COMPOSER, undo: [], redo: [], focus: CHAT_THREAD, panel: "chat" as const, fitted: true };
-          return [refit({ ...fresh, workId: e.work.id, build: e.build, work: e.work, kind, tool, connection: "live" }), []];
+          // A reconnect to another build of the figure starts afresh, as a figure push does; another work forgets everything.
+          const sameBuild = sameWork && m.work?.figure.version === e.work.figure.version;
+          const kept = sameBuild ? m : { ...m, start: null, pendingStart: sameWork ? m.pendingStart : null };
+          const fresh = sameWork ? kept : { ...kept, figureRun: null, composer: EMPTY_COMPOSER, undo: [], redo: [], focus: CHAT_THREAD, panel: "chat" as const, fitted: true };
+          return takePending(refit({ ...fresh, workId: e.work.id, build: e.build, work: e.work, kind, tool, connection: "live" }));
         }
         case "entries":
           // Skip entries the page already has (the hello snapshot can hold some of them).
@@ -140,7 +145,8 @@ export function update(m: Model, msg: Msg): Result {
         case "history":
           return [withWork(m, (w) => ({ ...w, history: e.history })), []];
         case "figure":
-          return [withWork({ ...m, moment: e.figure.version === m.work?.figure.version ? m.moment : null }, (w) => ({ ...w, figure: e.figure })), []];
+          // A new build starts afresh: a start belongs to the build it was asked of. One asked ahead of this build is taken up now.
+          return takePending(withWork({ ...m, start: e.figure.version === m.work?.figure.version ? m.start : null }, (w) => ({ ...w, figure: e.figure })));
         case "info":
           // A new size: the view fits (or stays within) the new sheet.
           return [refit(withWork(m, (w) => ({ ...w, info: e.info }))), []];
@@ -171,10 +177,10 @@ export function update(m: Model, msg: Msg): Result {
             const [id, m2] = fresh(m, "s");
             const size = m.sizes[m.tool.layer] ?? m.kind?.layers.find((l) => l.id === (m.tool as { layer: string }).layer)?.size ?? 20;
             const stroke: Stroke = { id, size, points: [round(p)], ...(m.tool.erase ? { erase: true } : {}) };
-            return [{ ...m2, gesture: { kind: "paint", stroke, layer: m.tool.layer, t: msg.t } }, []];
+            return [{ ...m2, gesture: { kind: "paint", stroke, layer: m.tool.layer, t: msg.t, ...(msg.playing && { playing: msg.playing }) } }, []];
           }
           case "mark":
-            return [{ ...m, gesture: { kind: "mark", shape: m.tool.shape, points: [p], t: msg.t } }, []];
+            return [{ ...m, gesture: { kind: "mark", shape: m.tool.shape, points: [p], t: msg.t, ...(msg.playing && { playing: msg.playing }) } }, []];
           case "label": {
             // A click elsewhere first keeps what was typed in the open label.
             if (m.labelDraft !== null) {
@@ -182,7 +188,7 @@ export function update(m: Model, msg: Msg): Result {
               const [next, fx2] = update(kept, msg);
               return [next, [...fx, ...fx2]];
             }
-            return [{ ...m, labelDraft: { at: round(p), text: "" } }, []];
+            return [{ ...m, labelDraft: { at: round(p), text: "", ...(msg.playing && { playing: msg.playing }) } }, []];
           }
         }
         return [m, []];
@@ -214,10 +220,10 @@ export function update(m: Model, msg: Msg): Result {
         case "paint": {
           // A stroke is part of the message being written: typed, it goes in at the caret; talking, among the words said while it was drawn.
           const s = g.stroke;
-          return addMark(done, { kind: "paint", layer: g.layer, size: s.size, points: s.points, ...(s.erase === true ? { erase: true } : {}) }, g.t, msg.t);
+          return addMark(done, { kind: "paint", layer: g.layer, size: s.size, points: s.points, ...(s.erase === true ? { erase: true } : {}) }, g.t, msg.t, g.playing);
         }
         case "mark":
-          return addMark(done, shapeOf(g.shape, g.shape === "arrow" ? [g.points[0]!, ...g.points.slice(1), p] : [...g.points, p], CLICK_SLOP / m.view.scale), g.t, msg.t);
+          return addMark(done, shapeOf(g.shape, g.shape === "arrow" ? [g.points[0]!, ...g.points.slice(1), p] : [...g.points, p], CLICK_SLOP / m.view.scale), g.t, msg.t, g.playing);
       }
       return [done, []];
     }
@@ -297,7 +303,8 @@ export function update(m: Model, msg: Msg): Result {
       const [id, m2] = fresh(m, "req");
       // A drawing has one conversation: everything goes to it.
       const seen = seenView(m);
-      const body = { thread: CHAT_THREAD, ...(m.layersShown.render && m.figureRun?.ok && m.figureRun.version === m.work?.figure.version && m.figureRun.moment && { moment: m.figureRun.moment }), parts, marks: c.marks, ...(c.speech === null ? {} : { speech: c.speech }), ...(seen === null ? {} : { view: seen }) };
+      // The live figure's state is added as the message is posted (main.tsx): it is outside the model.
+      const body = { thread: CHAT_THREAD, parts, marks: c.marks, ...(c.speech === null ? {} : { speech: c.speech }), ...(seen === null ? {} : { view: seen }) };
       return [
         { ...m2, composer: { ...EMPTY_COMPOSER, thread: c.thread, gen: c.gen + 1 }, undo: [], redo: [], typing: false, pending: { ...m2.pending, [id]: "message" }, unsent: { ...m2.unsent, [id]: c } },
         [{ type: "http", id, method: "POST", path: "/api/message", body }],
@@ -305,10 +312,18 @@ export function update(m: Model, msg: Msg): Result {
     }
     case "focus":
       return [{ ...m, focus: msg.thread, composer: { ...m.composer, thread: msg.thread } }, []];
-    case "moment":
-      return [{ ...m, moment: msg.name }, []];
+    case "start": {
+      if (msg.version !== undefined && msg.start !== null && msg.version !== m.work?.figure.version) return [{ ...m, pendingStart: { start: msg.start, version: msg.version } }, []];
+      // A failure of a start since replaced (another was asked for meanwhile) changes nothing.
+      if (msg.failed !== undefined && msg.gen !== undefined && msg.gen !== m.startGen) return [m, []];
+      if (msg.failed !== undefined) return [{ ...m, start: null, pendingStart: null, startGen: m.startGen + 1, toast: msg.failed }, [{ type: "later", ms: 6000, msg: { type: "toast", text: null } }]];
+      // A state that includes a view (a preset's \`view\` param, the view a message was sent from) brings the editor's view there.
+      const view = startView(m, msg.start);
+      // What the person asks for now replaces a start still waiting for its build.
+      return [{ ...m, start: msg.start, pendingStart: null, startGen: m.startGen + 1, ...(view === null ? {} : { view: clampView(m, view), fitted: false }) }, []];
+    }
     case "figureRun":
-      return [{ ...m, figureRun: { ...(msg.moment && { moment: msg.moment }), version: msg.version, ok: msg.ok, ...(msg.error === undefined ? {} : { error: msg.error }) } }, []];
+      return [{ ...m, figureRun: { version: msg.version, ok: msg.ok, ...(msg.error === undefined ? {} : { error: msg.error }) } }, []];
     case "composeCaret":
       return [{ ...m, composer: { ...m.composer, caret: { index: msg.index, offset: msg.offset } } }, []];
     case "panel": {
@@ -391,7 +406,7 @@ export function update(m: Model, msg: Msg): Result {
       if (d === null || (msg.at !== undefined && (msg.at[0] !== d.at[0] || msg.at[1] !== d.at[1]))) return [m, []];
       // A label is a mark in the message ("call this Varrow"); an empty one is dropped.
       if (d.text.trim() === "") return [{ ...m, labelDraft: null }, []];
-      return addMark({ ...m, labelDraft: null }, { kind: "label", at: d.at, text: d.text.trim() }, 0);
+      return addMark({ ...m, labelDraft: null }, { kind: "label", at: d.at, text: d.text.trim() }, 0, undefined, d.playing);
     }
 
     case "historyAt":
@@ -469,6 +484,27 @@ export function update(m: Model, msg: Msg): Result {
     case "toast":
       return [{ ...m, toast: msg.text }, msg.text === null ? [] : [{ type: "later", ms: 5000, msg: { type: "toast", text: null } }]];
   }
+}
+
+/** A start that waited for a build is taken up once the page has that build. */
+function takePending(m: Model): Result {
+  const p = m.pendingStart;
+  return p !== null && p.version === m.work?.figure.version ? update({ ...m, pendingStart: null }, { type: "start", start: p.start }) : [m, []];
+}
+
+/** The message a start names, among the work's entries. */
+export function startMessage(m: Pick<Model, "work">, start: Start | null) {
+  if (start === null || !("message" in start)) return undefined;
+  return m.work?.entries.find((e) => e.type === "message" && e.id === start.message && e.figure !== undefined) as (import("../../shared/journal.js").MessageEntry & { figure: import("../../shared/journal.js").FigureAt }) | undefined;
+}
+
+/** The view a start brings the editor to, for a figure that draws the view; null to leave it. */
+function startView(m: Model, start: Start | null): Model["view"] | null {
+  const manifest = m.work?.figure.manifest;
+  if (start === null || manifest?.accepts?.params?.["view"]?.type !== "text") return null;
+  if ("preset" in start) return viewFromParam(manifest.moments?.[start.preset]?.params?.["view"]);
+  const seen = startMessage(m, start)?.view;
+  return seen === undefined ? null : { scale: seen.scale, x: -seen.x * seen.scale + 0, y: -seen.y * seen.scale + 0 };
 }
 
 /** Look at the work as of `sha`; what was shown stays until the commit's conversation and drawing arrive. */

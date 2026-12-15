@@ -4,6 +4,8 @@
 // and a brush stroke painted while talking: {paint land 24px x,y x,y …} (or
 // {erase land …}), and a name to letter on the picture: {label x,y Some Name}. A span's end is {/n}, n the number of its mark (`[n]` before
 // a mark gives it that number; otherwise marks count 1, 2, … in the text).
+// A mark made while the figure was playing ends with the tick it was made at: {point 300,200 @240}
+// (a label's comes before its name: {label 300,200 @240 Some Name}).
 // A picture is {image assets/name.png}. Parsing gives the parts and marks a
 // message holds; formatting turns them back into this text.
 import type { Mark, MessageEntry, Part, Shape, Vec2 } from "./journal.js";
@@ -17,6 +19,15 @@ function vec(s: string, raw: string): Vec2 {
   const nums = pieces.map(Number);
   if (nums.length !== 2 || pieces.some((p) => p.trim() === "") || !nums.every(Number.isFinite)) throw new MarkupError(`"${s}" is not x,y in {${raw}}`);
   return [nums[0]!, nums[1]!];
+}
+
+/** A mark's text without its tick: `@240` as the last word, or for a label the word after its place. */
+function splitTick(raw: string): { raw: string; tick?: number } {
+  const words = raw.trim().split(/\s+/);
+  const at = words[0] === "label" ? 2 : words.length - 1;
+  const m = at >= 1 && (words[0] !== "label" || words.length > 3) ? /^@(\d+)$/.exec(words[at] ?? "") : null;
+  if (m === null) return { raw };
+  return { raw: [...words.slice(0, at), ...words.slice(at + 1)].join(" "), tick: Number(m[1]) };
 }
 
 function shapeOf(raw: string): Shape {
@@ -76,7 +87,8 @@ export function parseMarkup(text: string, newMarkId: () => string): { parts: Par
       if (mark === undefined) throw new MarkupError(`{${inner}} ends a span, but no mark before it is numbered ${inner.slice(1).trim()}`);
       parts.push({ end: mark });
     } else {
-      const mark: Mark = { id: newMarkId(), shape: shapeOf(inner) };
+      const split = splitTick(inner);
+      const mark: Mark = { id: newMarkId(), shape: shapeOf(split.raw), ...(split.tick === undefined ? {} : { tick: split.tick }) };
       marks.push(mark);
       parts.push({ mark: mark.id });
       byNumber.set(m[1] !== undefined ? Number(m[1]) : marks.length, mark.id);
@@ -124,9 +136,16 @@ export function formatMessage(m: Pick<MessageEntry, "parts" | "marks">, opts: { 
       const mark = marks.get(part.mark);
       if (mark === undefined) return "{mark ?}";
       const n = number(part.mark);
-      return `${n === undefined ? "" : `[${n}]`}${shapeText(mark, opts)}`;
+      return `${n === undefined ? "" : `[${n}]`}${withTick(shapeText(mark, opts), mark)}`;
     })
     .join("");
+}
+
+/** A mark's markup with the tick it was made at: before a label's name, else last. */
+function withTick(text: string, mark: Mark): string {
+  if (mark.tick === undefined) return text;
+  if (mark.shape.kind === "label") return text.replace(/^(\{label \S+)/, `$1 @${mark.tick}`);
+  return `${text.slice(0, -1)} @${mark.tick}}`;
 }
 
 function shapeText(mark: Mark, opts: { full?: boolean }): string {

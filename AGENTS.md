@@ -39,7 +39,7 @@ The separate SVG source format still uses drawing.svg and work.json.
 
 - `pnpm test`: CPU tests of the journal, voice, markup, update, CLI, migration,
   bundling, Dapple manifests and SVG replay.
-- `pnpm test:e2e`: GPU checks of done, resize, views and moments, plus
+- `pnpm test:e2e`: GPU checks of done, resize, views, presets and time, plus
   a real server with the mock agent and a headless Chrome as
   the person: paint, point, type, send, the agent's figure change, accept and
   reopen, state across reload, and talking while pointing and painting through
