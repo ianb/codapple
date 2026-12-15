@@ -88,13 +88,22 @@ export function presetNow(name: string, a: { seen: SeenView | null; notified: (p
   return { version: live.version, name, seed: rec.seed, ...(live.timed ? { at: rec.at } : {}), params: { ...ownParams(rec.params), ...view }, inputs, exact: rec.exact, dropped };
 }
 
-/** Read something of the live figure every animation frame; the component redraws when `same` says it changed. */
-export function useLive<T>(read: (live: Live | null) => T, same: (a: T, b: T) => boolean): T {
-  const [value, setValue] = useState<T>(() => read(current));
+/** What the figure host knows of the drawing on show that the sidebar says: its wake state, its summary, and whether it is mid-change. */
+export type FigureInfo = { status: string; summary: string; busy: boolean };
+
+let info: FigureInfo = { status: "", summary: "", busy: false };
+
+export function setFigureInfo(next: FigureInfo): void {
+  if (next.status !== info.status || next.summary !== info.summary || next.busy !== info.busy) info = next;
+}
+
+/** Read something outside the model every animation frame; the component redraws when `same` says it changed. */
+function usePolled<T>(read: () => T, same: (a: T, b: T) => boolean): T {
+  const [value, setValue] = useState<T>(read);
   useEffect(() => {
     let last = value;
     let frame = requestAnimationFrame(function poll() {
-      const next = read(current);
+      const next = read();
       if (!same(last, next)) {
         last = next;
         setValue(next);
@@ -104,4 +113,14 @@ export function useLive<T>(read: (live: Live | null) => T, same: (a: T, b: T) =>
     return () => cancelAnimationFrame(frame);
   }, []);
   return value;
+}
+
+/** Read something of the live figure every animation frame; the component redraws when `same` says it changed. */
+export function useLive<T>(read: (live: Live | null) => T, same: (a: T, b: T) => boolean): T {
+  return usePolled(() => read(current), same);
+}
+
+/** The figure host's word on the drawing on show (replaced when it changes, so identity says so). */
+export function useFigureInfo(): FigureInfo {
+  return usePolled(() => info, Object.is);
 }

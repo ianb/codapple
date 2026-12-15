@@ -13,7 +13,8 @@ import { mediumOf } from "../../shared/work.js";
 import type { Dispatch } from "../tea.js";
 import type { Model, Msg, Past, Segment, Tool } from "./model.js";
 import { composerParts } from "./model.js";
-import { sameMessage, startMessage } from "./update.js";
+import { sameMessage, seenView, startMessage } from "./update.js";
+import { FigureControls } from "./figure-controls.js";
 import type { Commit } from "../../shared/protocol.js";
 import { ModelMenu } from "../model-menu.js";
 import { FigureHost } from "./figure-host.js";
@@ -190,7 +191,6 @@ function Stage({ m, d, shownMarks }: { m: Model; d: D; shownMarks: Shown[] }): J
   const handDown = useRef<[number, number] | null>(null);
   const pointer = (phase: "down" | "move" | "up") => (e: PointerEvent) => {
     const target = e.target as Element;
-    if (target.closest(".figure-controls")) return;
     const hand = tool.mode === "pan" && e.button !== 1;
     // A declared drag belongs to the figure. Middle drag still moves the sheet.
     if (hand && target.closest(".dapple-stage") && (accepts?.pointer?.includes("drag") || accepts?.pinch)) return;
@@ -213,7 +213,7 @@ function Stage({ m, d, shownMarks }: { m: Model; d: D; shownMarks: Shown[] }): J
     const el = ref.current;
     if (el === null) return;
     const wheel = (e: WheelEvent): void => {
-      if (e.defaultPrevented || (e.target as Element).closest(".figure-controls")) return;
+      if (e.defaultPrevented) return;
       e.preventDefault();
       const [x, y] = toStage(e);
       d({ type: "wheel", x, y, dx: e.deltaX, dy: e.deltaY, zoom: e.ctrlKey || e.metaKey });
@@ -424,7 +424,11 @@ function Toolbar({ m, d }: { m: Model; d: D }): JSX.Element {
           </button>
         </div>
       </div>
-      {/* The figure's own parameters, when it declares any: they scroll in their own area, the tools above stay put. */}
+      {/* The figure's own controls, here and not over the drawing: its time, its presets, what it says of itself. */}
+      {m.past === null && m.layersShown.render && m.work!.figure.manifest !== undefined && m.work!.figure.version !== "" && (
+        <FigureControls manifest={m.work!.figure.manifest} version={m.work!.figure.version} seen={seenView(m)} d={d} />
+      )}
+      {/* Its parameters, when it declares any: they scroll in their own area, the tools above stay put. */}
       <ParamsPanel decl={(m.past?.figure ?? m.work!.figure).manifest?.accepts?.params} />
     </div>
   );

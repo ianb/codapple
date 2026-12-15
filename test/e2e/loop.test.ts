@@ -226,7 +226,7 @@ export function draw(d: DrawTools<typeof accepts>, m: Model) {
   try {
     const { page } = browser;
     await settled(page);
-    await page.locator(".figure-controls [data-time]").waitFor();
+    await page.locator(".toolbar .figure-controls [data-time]").waitFor();
     assert.equal(await page.locator(".dapple-toolbar, .dapple-params").count(), 0);
     await page.getByText("up · keys: r", { exact: true }).waitFor();
     await page.getByText("At rest", { exact: true }).waitFor();

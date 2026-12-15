@@ -108,7 +108,10 @@ test("time: the bar plays, pauses and restarts; space toggles; nothing moves as 
   await page.locator("[data-time]").waitFor();
   assert.equal(await page.locator(".dapple-toolbar, .dapple-params").count(), 0, "dapple's own transport and panel are off");
   await until(page, "f.tick > 20 && !f.paused");
-  const slots = async (): Promise<string> => JSON.stringify(await Promise.all([".time-bar .play", ".time-bar .restart", ".time-bar .scrub", ".time-bar .ticks", ".presets select", ".preset-save", ".toolbar [data-params]"].map((s) => box(page, s))));
+  // The figure's controls are sections of the sidebar; nothing is laid over the drawing.
+  assert.equal(await page.locator(".stage .figure-controls, .stage [data-time], .stage [data-presets]").count(), 0);
+  assert.equal(await page.locator(".toolbar [data-time], .toolbar [data-presets], .toolbar [data-figure-info], .toolbar [data-params]").count(), 4);
+  const slots = async (): Promise<string> => JSON.stringify(await Promise.all([".toolbar", ".toolbar [data-time]", ".time-bar .play", ".time-bar .restart", ".time-bar .scrub", ".time-bar .ticks", ".toolbar [data-presets]", ".presets select", ".preset-save", ".toolbar [data-figure-info]", ".toolbar [data-params]", ".stage"].map((s) => box(page, s))));
   const playing = await slots();
   await shot(page, "presets-1-playing");
   await page.locator(".time-bar .play").click();
@@ -137,7 +140,12 @@ test("parameters are in the sidebar, set the figure, and hold their place; host-
   const { page } = opened;
   const names = await page.locator(".toolbar [data-params] [data-param]").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset["param"]));
   assert.deepEqual(names, ["speed", "winds", "look", "gust"]);
-  const before = JSON.stringify(await Promise.all([".toolbar [data-params]", "[data-param=winds]", "[data-param=look]", ".stage", tool({ mode: "pan" })].map((s) => box(page, s))));
+  // (Measured with the parameters scrolled to their top: they scroll in their own area, which is not a move.)
+  const places = async (): Promise<string> => {
+    await page.locator(".params-list").evaluate((el) => void (el.scrollTop = 0));
+    return JSON.stringify(await Promise.all([".toolbar [data-params]", "[data-param=winds]", "[data-param=look]", ".toolbar [data-time]", ".toolbar [data-presets]", ".stage", tool({ mode: "pan" })].map((s) => box(page, s))));
+  };
+  const before = await places();
   await page.locator("[data-param=winds]").check();
   await page.locator("[data-param=speed]").evaluate((el: HTMLInputElement) => {
     el.value = "3";
@@ -147,7 +155,7 @@ test("parameters are in the sidebar, set the figure, and hold their place; host-
   await page.locator("[data-param=gust]").click();
   await until(page, "f.params.winds === true && f.params.speed === 3 && f.params.look === 'night'");
   assert.equal(await page.locator(".param-value").first().textContent(), "3");
-  assert.equal(JSON.stringify(await Promise.all([".toolbar [data-params]", "[data-param=winds]", "[data-param=look]", ".stage", tool({ mode: "pan" })].map((s) => box(page, s)))), before, "changing values moves nothing");
+  assert.equal(await places(), before, "changing values moves nothing");
   await shot(page, "presets-2-paused-params");
 });
 
@@ -185,9 +193,15 @@ test("save a preset from the page, start live at it, and delete one", async () =
   const { page } = opened;
   // Paused at tick 60, with winds on, speed 3, night, one gust (all set at tick 0).
   const state = await live(page);
+  // The sections keep their size and place with a name typed, a preset chosen and a notice up.
+  const sections = async (): Promise<string> => JSON.stringify(await Promise.all([".toolbar [data-time]", ".toolbar [data-presets]", ".toolbar [data-figure-info]", ".toolbar [data-params]", ".stage"].map((s) => box(page, s))));
+  const empty = await sections();
   await page.locator(".preset-name").fill("Windy night");
+  assert.equal(await sections(), empty);
   await page.locator(".preset-save").click();
   await until(page, "f.preset === 'Windy night'");
+  await page.locator(".presets .notice").filter({ hasText: "Saved “Windy night”" }).waitFor();
+  assert.equal(await sections(), empty, "a notice and a chosen preset move nothing");
   const recipe = manifestAt(dir).moments!["Windy night"]!;
   assert.deepEqual({ at: recipe.at, seed: recipe.seed }, { at: 59, seed: state.seed });
   const lines = JSON.parse(readFileSync(join(dir, recipe.inputs!), "utf8")) as { type: string; name?: string; tick?: number }[];

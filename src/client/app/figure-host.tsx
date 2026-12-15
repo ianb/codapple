@@ -18,8 +18,8 @@
 // A figure can start at a state instead of its first image (`start`): a preset
 // (a manifest moment) or the state a message was sent on. Dapple mounts it
 // live there (`moment`), paused when it has time. Dapple's own transport and
-// panel are off: the time bar (figure-controls.tsx) and the sidebar's
-// parameters (params-panel.tsx) drive the figure through its mount handle,
+// panel are off: the sidebar's time and preset controls (figure-controls.tsx)
+// and parameters (params-panel.tsx) drive the figure through its mount handle,
 // which this host publishes as the live figure (live.ts).
 import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
@@ -31,8 +31,7 @@ import type { SeenView } from "../../shared/journal.js";
 import { at } from "../base.js";
 import type { Medium } from "../../shared/work.js";
 import { still, stillDensity } from "./figure-still.js";
-import { FigureControls } from "./figure-controls.js";
-import { getLive, setLive } from "./live.js";
+import { getLive, setFigureInfo, setLive } from "./live.js";
 
 /**
  * Where the figure starts: the recipe (a dapple moment), where its recorded inputs are served (null: it has
@@ -410,14 +409,8 @@ export function FigureHost({ figure, start, startGen, history, medium, width, he
     [],
   );
 
-  const accepts = manifest?.accepts;
-  const cues = [
-    accepts?.pointer?.join(", "),
-    accepts?.keys && ("keys: " + (accepts.keys === "all" ? "all" : accepts.keys.join(", "))),
-    accepts?.wheel && "wheel", accepts?.pinch && "pinch",
-  ].filter(Boolean).join(" · ");
-  return <>
-    <div class="figure-host" ref={ref} data-figure-version={version} />
-    {manifest && !history && <FigureControls manifest={manifest} version={version} seen={seen} d={d} busy={loading || !!figure.error} info={{ cues, status, summary }} />}
-  </>;
+  // Nothing is drawn over the figure: its controls and its state are in the sidebar (figure-controls.tsx), which reads this.
+  setFigureInfo({ status, summary, busy: loading || !!figure.error });
+  useEffect(() => () => setFigureInfo({ status: "", summary: "", busy: false }), []);
+  return <div class="figure-host" ref={ref} data-figure-version={version} />;
 }

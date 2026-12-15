@@ -170,7 +170,9 @@ and, the same day: "if there's time, then there should be a scrubber on time.
 It might not be able to go into the future (without actually playing time
 forward), but... could or something, if you can figure it out", and "ideally
 parameters go in the sidebar with the other tools. Might require some layout
-improvements or special layout handler for codapple."
+improvements or special layout handler for codapple." After seeing the
+controls over the top of a map, the same day: "stuff like presets should be
+more in the sidebar and not overlaid on the figure itself...?"
 
 What follows is how the agents built it; the choices are theirs, not the
 owner's, except where his words above say so.
@@ -184,6 +186,18 @@ button still pans the sheet. Dapple's own transport and settings panel are
 off: the page drives the figure through dapple's mount handle
 (`src/client/app/live.ts` holds the one on show).
 
+**Nothing is laid over the drawing.** The figure's controls are sections of
+the tool sidebar, under the tools, in this order: Time (a figure with time),
+Presets (every dapple figure, so its state can always be saved), Figure (what
+it takes from the person, such as "down · keys: r", and its summary when it
+gives one) and Parameters (when it declares any). The sidebar is 184 px wide
+(it was 168), and each section is stacked rows of fixed height: a section is
+the same size playing or paused, with a name typed, a preset chosen or a
+notice up, and a long preset name, notice or summary is cut short with its
+whole text in a title. The status ("At rest", "Asleep until tick N") and a
+save's or delete's notice each have a line that is there whether or not it
+says anything. In a short window the sidebar scrolls as one column.
+
 **Parameters** are in the sidebar, under the tools
 (`src/client/app/params-panel.tsx`): one control per param the figure
 declares in `accepts.params`, with its `label` and `hint`. Params the host
@@ -193,9 +207,9 @@ scrolls within it; each value's readout has a fixed width, so a changing value
 moves nothing. A control the figure also places on the canvas (`d.control`)
 shows in both places.
 
-**Time.** A figure with time has a time bar by the drawing
+**Time.** A figure with time has a Time section in the sidebar
 (`src/client/app/figure-controls.tsx`): Play or Pause, Restart, a scrubber and
-the tick against the furthest tick reached, each in a fixed slot. Space plays
+the tick against the furthest tick reached, each in a fixed row. Space plays
 and pauses unless the focus is in text, a menu or a checkbox (making a mark
 puts the caret in the message, where a space is a space). Dragging the
 scrubber pauses, and the drawing follows the drag: back, dapple replays the
@@ -255,7 +269,7 @@ says how large it was, and the replay is then the ticks alone from the state's
 params. The server checks the posted state field by field and refuses a
 malformed one. The state is read from the figure as the message is posted,
 since the figure, like the clock, is outside the page's model: the page's
-log has the message without it, and what is done on the time bar and to the
+log has the message without it, and what is done in the Time section and to the
 parameters is not in the log either, so a session's log replays the page
 but not the figure's state.
 

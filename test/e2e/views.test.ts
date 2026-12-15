@@ -140,7 +140,9 @@ test("a preset of a drawing that draws the view keeps the view, and choosing it 
   const preset = (name: string | null): Promise<unknown> => page.waitForFunction((n) => (window as unknown as { codapple: { figure: () => { preset: string | null } | null } }).codapple.figure()?.preset === n, name);
   // Its only param is the view, which the editor owns: nothing for the sidebar, so no Parameters section.
   assert.equal(await page.locator(".toolbar [data-params]").count(), 0);
-  assert.equal(await page.locator(".figure-controls [data-time]").count(), 0, "no time, no time bar");
+  assert.equal(await page.locator("[data-time]").count(), 0, "no time, no Time section");
+  assert.equal(await page.locator(".toolbar [data-presets]").count(), 1, "every dapple figure has Presets, in the sidebar");
+  assert.equal(await page.locator(".stage [data-presets]").count(), 0);
   const saved = await view();
   await page.locator(".preset-name").fill("Corner");
   await page.locator(".preset-save").click();

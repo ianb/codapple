@@ -1,16 +1,18 @@
-// By the drawing: its presets and, for a figure with time, the time bar. A
-// preset is a named state of the figure (a dapple manifest moment): choosing
-// one starts the figure live at it; Save preset keeps the state now. The time
-// bar shows the tick, plays and pauses, restarts, and scrubs: back through
-// what was recorded, and forward past it by playing time on with no inputs.
-// Every part has a fixed slot, so nothing moves as the tick or a label changes.
+// In the sidebar, with the tools: the figure's time, its presets and what it
+// says of itself. Nothing is laid over the drawing. A preset is a named state
+// of the figure (a dapple manifest moment): choosing one starts the figure live
+// at it; Save preset keeps the state now. Time plays and pauses, restarts, and
+// scrubs: back through what was recorded, and forward past it by playing time
+// on with no inputs. The sidebar is narrow, so each section is stacked rows of
+// fixed height: nothing moves as the tick, a label or a notice changes, and a
+// long name is cut short with its whole text in a title.
 import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Manifest } from "@ianb/dapple/headless";
 import type { SeenView } from "../../shared/journal.js";
 import { at } from "../base.js";
 import type { Msg } from "./model.js";
-import { getLive, presetNow, presetOf, useLive } from "./live.js";
+import { getLive, presetNow, presetOf, useFigureInfo, useLive } from "./live.js";
 import type { Live } from "./live.js";
 
 /** How far the scrubber reaches: a quarter past the furthest tick (at least a second past it), and never less than five seconds. */
@@ -24,8 +26,8 @@ function toggle(): void {
   if (live !== null && live.timed) live.handle.setPaused(!live.handle.paused);
 }
 
-/** A figure with time has the bar from the start (dimmed until the figure runs), so nothing moves when it does. */
-function TimeBar(): JSX.Element {
+/** A figure with time has the section from the start (dimmed until the figure runs), so nothing moves when it does. */
+function TimeBar({ status }: { status: string }): JSX.Element {
   const read = (l: Live | null): { tick: number; furthest: number; paused: boolean } | null => (l === null || !l.timed || l.handle.seed === undefined ? null : { tick: l.handle.tick, furthest: l.handle.furthestTick, paused: l.handle.paused });
   const live = useLive(read, (a, b) => a?.tick === b?.tick && a?.furthest === b?.furthest && a?.paused === b?.paused);
   // While the thumb is held the track keeps its length, or the thumb would slide from under the pointer as the furthest tick grows.
@@ -68,7 +70,9 @@ function TimeBar(): JSX.Element {
   };
   const max = held ?? scrubMax(s.furthest);
   return (
-    <fieldset class="time-bar" data-time disabled={live === null}>
+    <fieldset class="group time-bar" data-time disabled={live === null}>
+      <div class="group-title">Time</div>
+      <div class="row">
       <button class="play" title={s.paused ? "Play (space)" : "Pause (space)"} data-paused={s.paused} onClick={toggle}>
         {s.paused ? "▶ Play" : "❙❙ Pause"}
       </button>
@@ -78,6 +82,7 @@ function TimeBar(): JSX.Element {
       }}>
         ↺
       </button>
+      </div>
       <input
         class="scrub"
         type="range"
@@ -95,6 +100,10 @@ function TimeBar(): JSX.Element {
       />
       <span class="ticks" title={`tick ${s.tick}; the furthest reached is ${s.furthest}`}>
         tick <b>{s.tick}</b> / {s.furthest}
+      </span>
+      {/* Asleep until a tick, or at rest: its own line, there whether or not it says anything. */}
+      <span class="line status" role="status" title={status}>
+        {status}
       </span>
     </fieldset>
   );
@@ -144,11 +153,11 @@ function Presets({ manifest, version, seen, d, busy }: { manifest: Manifest; ver
     }
   };
   return (
-    <>
-      <div class="presets" data-presets>
+    <div class="group presets" data-presets>
+      <div class="group-title">Presets</div>
         <select
           aria-label="Preset"
-          title="Start the figure at a saved state"
+          title={exact === null ? "Start the figure at a saved state" : `At the preset “${exact}”. Choose another to start the figure there.`}
           value={exact ?? ""}
           onChange={(e) => {
             const v = e.currentTarget.value;
@@ -169,9 +178,6 @@ function Presets({ manifest, version, seen, d, busy }: { manifest: Manifest; ver
             </option>
           ))}
         </select>
-        <button class="preset-delete" title={exact === null ? "Choose a preset to delete it" : `Delete the preset “${exact}”`} disabled={exact === null || busy} onClick={() => (confirm ? void remove() : setConfirm(true))} onBlur={() => setConfirm(false)}>
-          {confirm ? "Delete?" : "Delete"}
-        </button>
         <input
           class="preset-name"
           aria-label="Preset name"
@@ -184,28 +190,54 @@ function Presets({ manifest, version, seen, d, busy }: { manifest: Manifest; ver
             e.stopPropagation();
           }}
         />
+      <div class="row">
         <button class="preset-save" title="Save the figure's state now (its seed, time, inputs and parameters) as a preset" disabled={busy || saving || name.trim() === ""} onClick={() => void save()}>
-          Save preset
+          Save
+        </button>
+        <button class="preset-delete" title={exact === null ? "Choose a preset to delete it" : `Delete the preset “${exact}”`} disabled={exact === null || busy} onClick={() => (confirm ? void remove() : setConfirm(true))} onBlur={() => setConfirm(false)}>
+          {confirm ? "Delete?" : "Delete"}
         </button>
       </div>
-      <div class="notice" role="status" title={notice} onClick={() => setNotice("")}>
+      {/* What a save or a delete came to: its own line, there whether or not it says anything (click to clear). */}
+      <div class="line notice" role="status" title={notice} onClick={() => setNotice("")}>
         {notice}
       </div>
-    </>
+    </div>
   );
 }
 
-/** The controls by the drawing. `info`: what the figure takes and its state, one line. */
-export function FigureControls({ manifest, version, seen, d, busy, info }: { manifest: Manifest; version: string; seen: SeenView | null; d: (msg: Msg) => void; busy: boolean; info: { cues: string; status: string; summary: string } }): JSX.Element {
+/** What the figure takes from the person, in a few words: "down · keys: r · wheel". */
+function cuesOf(manifest: Manifest): string {
+  const accepts = manifest.accepts;
+  return [accepts?.pointer?.join(", "), accepts?.keys && `keys: ${accepts.keys === "all" ? "all" : accepts.keys.join(", ")}`, accepts?.wheel && "wheel", accepts?.pinch && "pinch"].filter(Boolean).join(" · ");
+}
+
+/**
+ * The figure's sections of the sidebar: Time (a figure with time), Presets (every dapple figure, so its state can
+ * always be saved), and Figure: what it takes from the person, and its summary when it gives one.
+ */
+export function FigureControls({ manifest, version, seen, d }: { manifest: Manifest; version: string; seen: SeenView | null; d: (msg: Msg) => void }): JSX.Element {
+  const info = useFigureInfo();
+  const cues = cuesOf(manifest);
   return (
     <div class="figure-controls">
-      <Presets manifest={manifest} version={version} seen={seen} d={d} busy={busy} />
-      {(manifest.accepts?.time ?? "none") !== "none" && <TimeBar />}
-      <div class="info">
-        <span title="Use the hand tool to interact">{info.cues}</span>
-        <span role="status">{info.status}</span>
-        <output title={info.summary}>{info.summary}</output>
-      </div>
+      {(manifest.accepts?.time ?? "none") !== "none" && <TimeBar status={info.status} />}
+      <Presets manifest={manifest} version={version} seen={seen} d={d} busy={info.busy} />
+      {(cues !== "" || manifest.summary === true) && (
+        <div class="group figure-info" data-figure-info>
+          <div class="group-title">Figure</div>
+          {cues !== "" && (
+            <span class="line cues" title={`The drawing takes: ${cues}. Use the hand tool (Pan & use) to reach it.`}>
+              {cues}
+            </span>
+          )}
+          {manifest.summary === true && (
+            <output class="line" title={info.summary}>
+              {info.summary}
+            </output>
+          )}
+        </div>
+      )}
     </div>
   );
 }
