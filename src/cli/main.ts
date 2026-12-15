@@ -346,7 +346,7 @@ export function stateRun(dir: string, a: { message: string; mark?: number }): { 
     const lines = JSON.parse(readFileSync(file, "utf8")) as InputLine[];
     // A timed run takes no input at or past its horizon; a run without time takes them in order, the first `at`.
     let taken = 0;
-    const isInput = (e: InputLine): boolean => e.type !== "today" && e.type !== "clock-start" && e.type !== "motion";
+    const isInput = (e: InputLine): boolean => e.type !== "clock-start" && e.type !== "motion";
     const upTo = lines.filter((e) => (!isInput(e) ? true : timed ? (e.tick ?? 0) <= recipe.at : ++taken <= recipe.at));
     const out = join(localDir(dir, "render"), `state-${a.message}${a.mark === undefined ? "" : `-mark${a.mark}`}-inputs.json`);
     writeFileSync(out, JSON.stringify(upTo, null, 1) + "\n");

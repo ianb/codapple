@@ -65,7 +65,7 @@ export function update(n: number, msg: Msg<typeof accepts>) { return msg.type ==
 export function draw(d: DrawTools<typeof accepts>, n: number, p: { grow: number }) { return d.circle(40, 40, n * p.grow + 1, { fill: "blue" }); }`);
   writeManifest(dir, { ...readManifest(dir), renderers: { checked: ["svg"] } });
   await figureManifest(file);
-  const preset = { version: "test", name: "reset", seed: 7, at: 5, params: { grow: 2 }, inputs: [{ type: "today", date: "2026-12-14" }, { type: "button", tick: 3, name: "reset" }] };
+  const preset = { version: "test", name: "reset", seed: 7, at: 5, params: { grow: 2 }, inputs: [{ type: "button", tick: 3, name: "reset" }] };
   await savePreset(dir, preset);
   const kept = readManifest(dir).moments!.reset!;
   assert.deepEqual({ at: kept.at, seed: kept.seed, params: kept.params }, { at: 5, seed: 7, params: { grow: 2 } });
@@ -92,13 +92,13 @@ export function draw(d: DrawTools<typeof accepts>, n: number, p: { grow: number 
 test("a message's figure state keeps its recorded inputs as a file named by content, and not past the cap", () => {
   const dir = initWork(temp(), info);
   const replay = { at: 9, exact: true, params: {} };
-  const posted = { seed: 3, tick: 10, paused: true, params: { grow: 2 }, replay: { ...replay, inputs: [{ type: "today", date: "2026-12-14" }, { type: "param", tick: 4, name: "grow", value: 2 }] } };
+  const posted = { seed: 3, tick: 10, paused: true, params: { grow: 2 }, replay: { ...replay, inputs: [{ type: "param", tick: 4, name: "grow", value: 2 }] } };
   const kept = keepFigureState(dir, posted);
   assert.match(kept.replay.inputs!, /^assets\/inputs\/[0-9a-f]{16}\.json$/);
   assert.deepEqual(JSON.parse(readFileSync(join(dir, kept.replay.inputs!), "utf8")), posted.replay.inputs);
   assert.equal(keepFigureState(dir, posted).replay.inputs, kept.replay.inputs, "the same recording is one file");
   // Nothing recorded: no file.
-  assert.deepEqual(keepFigureState(dir, { ...posted, replay: { ...replay, inputs: [{ type: "today", date: "2026-12-14" }] } }).replay, replay);
+  assert.deepEqual(keepFigureState(dir, { ...posted, replay: { ...replay, inputs: [] } }).replay, replay);
   // Too large: the state is kept without the inputs, and says so; the replay starts from the state's params.
   const many = Array.from({ length: Math.ceil(INPUTS_CAP / 40) }, (_, i) => ({ type: "mousemove", tick: i, x: i % 500, y: 100 }));
   const big = keepFigureState(dir, { ...posted, replay: { ...replay, inputs: many } });
@@ -192,7 +192,7 @@ export function draw(v: View, n: number) {
 
 test("an untimed preset with nothing recorded has no inputs file; a stale source is refused and leaves no orphan inputs", async () => {
   const dir = initWork(temp(), info);
-  const recording = { version: "v", name: "Morning", seed: 42, params: {}, inputs: [{ type: "today", date: "2026-12-14" }] };
+  const recording = { version: "v", name: "Morning", seed: 42, params: {}, inputs: [] };
   await savePreset(dir, recording);
   const kept = readManifest(dir).moments!.Morning!;
   assert.deepEqual(kept, { seed: 42 });

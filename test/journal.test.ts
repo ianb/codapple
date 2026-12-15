@@ -115,7 +115,7 @@ test("a figure state in words, its replay recipe, and the inputs that travel", a
   assert.deepEqual(replayRecipe(f, 100).at, 99);
   // Without the recording: the ticks alone, from the state's params.
   assert.deepEqual(replayRecipe({ ...f, replay: { at: 239, exact: true, params: f.params, tooLarge: 3_000_000 } }), { seed: 42, at: 239, params: f.params });
-  const lines = [{ type: "today" }, { type: "param", tick: 1, name: "view" }, { type: "param", tick: 2, name: "speed" }, { type: "mousedown", tick: 3 }, { type: "wheel", tick: 4 }, { type: "button", tick: 5, name: "go" }];
+  const lines = [{ type: "motion", reduced: true }, { type: "param", tick: 1, name: "view" }, { type: "param", tick: 2, name: "speed" }, { type: "mousedown", tick: 3 }, { type: "wheel", tick: 4 }, { type: "button", tick: 5, name: "go" }];
   assert.deepEqual(portableInputs(lines, false), { inputs: lines, dropped: 0 });
   assert.deepEqual(portableInputs(lines, true), { inputs: [lines[0], lines[2], lines[5]], dropped: 2 });
   assert.deepEqual(viewFromParam("300 200 2"), { scale: 2, x: -600, y: -400 });

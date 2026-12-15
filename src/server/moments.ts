@@ -32,9 +32,9 @@ function isLines(v: unknown): v is InputLine[] {
   return Array.isArray(v) && v.every((e) => typeof e === "object" && e !== null && !Array.isArray(e) && typeof (e as InputLine).type === "string");
 }
 
-/** Whether a recording holds anything a replay needs: an input, a clock start or a motion setting (a lone `today` line is none). */
+/** Whether a recording holds anything a replay needs: an input, a clock start or a motion setting. */
 function worthKeeping(inputs: readonly InputLine[]): boolean {
-  return inputs.some((e) => e.type !== "today");
+  return inputs.length > 0;
 }
 
 /** The parsed inputs file of a preset, for the page to mount the figure at it; [] when the recipe names none. */

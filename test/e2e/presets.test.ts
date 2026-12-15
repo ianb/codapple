@@ -205,7 +205,7 @@ test("save a preset from the page, start live at it, and delete one", async () =
   const recipe = manifestAt(dir).moments!["Windy night"]!;
   assert.deepEqual({ at: recipe.at, seed: recipe.seed }, { at: 59, seed: state.seed });
   const lines = JSON.parse(readFileSync(join(dir, recipe.inputs!), "utf8")) as { type: string; name?: string; tick?: number }[];
-  assert.deepEqual(lines.filter((l) => l.type !== "today").map((l) => `${l.type} ${l.name} @${l.tick}`), ["param winds @0", "param speed @0", "param look @0", "button gust @0"]);
+  assert.deepEqual(lines.map((l) => `${l.type} ${l.name} @${l.tick}`), ["param winds @0", "param speed @0", "param look @0", "button gust @0"]);
   // The page is now on the new build, live at the preset: the same tick and params, paused.
   const at = await live(page);
   assert.deepEqual({ tick: at.tick, paused: at.paused, params: at.params }, { tick: 60, paused: true, params: state.params });

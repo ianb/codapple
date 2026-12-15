@@ -46,7 +46,7 @@ export function presetOf(live: Live | null): string | null {
 }
 
 /** Lines of an inputs file that are inputs (not the date, clock start or motion setting it opens with). */
-const isInput = (e: InputLine): boolean => e.type !== "today" && e.type !== "clock-start" && e.type !== "motion";
+const isInput = (e: InputLine): boolean => e.type !== "clock-start" && e.type !== "motion";
 
 /** The state of the figure on show, to send with a message; null when there is none (an SVG drawing, history, not yet running). */
 export function figureNow(): PostFigure | null {
@@ -83,7 +83,7 @@ export function presetNow(name: string, a: { seen: SeenView | null; notified: (p
   const view = live.drawsView && a.seen !== null ? { view: viewParam(a.seen) } : {};
   const made = inputs.filter(isInput);
   if (!live.timed && made.every((e) => e.type === "param" && e.name !== undefined && !a.notified(e.name))) {
-    return { version: live.version, name, seed: rec.seed, params: { ...ownParams(live.handle.params), ...view }, inputs: inputs.filter((e) => !isInput(e) && e.type !== "today"), exact: true, dropped };
+    return { version: live.version, name, seed: rec.seed, params: { ...ownParams(live.handle.params), ...view }, inputs: inputs.filter((e) => !isInput(e)), exact: true, dropped };
   }
   return { version: live.version, name, seed: rec.seed, ...(live.timed ? { at: rec.at } : {}), params: { ...ownParams(rec.params), ...view }, inputs, exact: rec.exact, dropped };
 }
