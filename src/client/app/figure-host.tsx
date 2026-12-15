@@ -37,7 +37,7 @@ import { getLive, setFigureInfo, setLive } from "./live.js";
  * Where the figure starts: the recipe (a dapple moment), where its recorded inputs are served (null: it has
  * none), and the preset it is, when it is one. `key` names the request, for errors.
  */
-export type StartSpec = { key: string; preset: string | null; recipe: MomentRecipe; inputsUrl: string | null };
+export type StartSpec = { key: string; preset: string | null; recipe: MomentRecipe; inputsUrl: string | null; /** Start afresh with the recipe's params and seed, playing, instead of at a moment. */ fresh?: boolean };
 
 /** `aware`: it draws the view, mounted at `size` (the stage's "WxH"); `wants`: its module declares `view`, so it should, once the stage has a size. */
 /**
@@ -331,8 +331,8 @@ export function FigureHost({ figure, start, startGen, history, medium, width, he
         // The recipe without \`view\`: for a figure that draws the view, the view is the editor's (the model moved it there).
         const { view: _view, ...startParams } = spec?.recipe.params ?? {};
         const startedView = s === null ? "" : viewParam(s);
-        const startAt = (params: Record<string, number | boolean | string>): Pick<MountFigureOptions, "moment" | "momentInputs"> =>
-          spec === null ? {} : { moment: { ...spec.recipe, params }, ...(momentInputs === undefined ? {} : { momentInputs }) };
+        const startAt = (params: Record<string, number | boolean | string>): Pick<MountFigureOptions, "moment" | "momentInputs" | "initialParams" | "seed"> =>
+          spec === null ? {} : spec.fresh === true ? { initialParams: params, ...(spec.recipe.seed === undefined ? {} : { seed: spec.recipe.seed }) } : { moment: { ...spec.recipe, params }, ...(momentInputs === undefined ? {} : { momentInputs }) };
         const options: MountFigureOptions = {
           module, ...(manifest && { manifest }), onError: failed,
           // The page's own controls drive the figure through its handle.

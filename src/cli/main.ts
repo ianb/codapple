@@ -17,6 +17,8 @@ import { fileURLToPath } from "node:url";
 import type { Action, FigureAt, InputLine, MessageEntry, ParamValues, SeenView, Thread, Who } from "../shared/journal.js";
 import { author, authorLine, CHAT_THREAD, describeFigure, describeView, JournalError, markNumbers, oneLine, openThreads, replayRecipe, replyAction, stateFlags, transition, viewFlags } from "../shared/journal.js";
 import { MarkupError, formatMessage, parseMarkup } from "../shared/markup.js";
+import { resolveState, stateLinkProblems } from "../shared/state-link.js";
+import type { StateContext } from "../shared/state-link.js";
 import { KINDS, kindOf } from "../shared/kinds.js";
 import {
   JOURNAL_FILE,
@@ -44,6 +46,10 @@ Messages are text with marks inline: "a castle {point 300,200} with a road {path
 Marks: {point x,y} {path x,y x,y …} {area x,y x,y x,y …} {arrow x,y x,y}; a picture: {image assets/x.png}.
 The person's paint is in their messages too: {paint <layer> <size>px x,y …} (or {erase …}) strokes and
 {label x,y Name} names; [n]{…} … {/n} is a span (words said while that stroke was drawn).
+An agent's reply can offer a state of the figure to click: [words](state:key=value&key=value), with
+preset=<name>, message=<id>, tick=<n>, seed=<n>, view=x,y,scale and the figure's params by name
+(param.<name>= for a param called like one of those). say, ask, done and decline refuse a link the
+figure cannot take; render --state "key=value&key=value" renders the state a link names.
 The general chat is the thread "chat": answer it like any other (say --thread chat, then done chat).
 
 the agent's:
@@ -61,14 +67,16 @@ the agent's:
   progress <text> [--thread t]  what you are doing now (shown live)
   resize <W>x<H>                 change the logical size and source, checked and
                                 committed together
-  render [--moment name | --message id [--mark n] | [--inputs file.json] [--ticks N] [--seed n]]
+  render [--moment name | --message id [--mark n] | --state "key=value&…" | [--inputs file.json] [--ticks N] [--seed n]]
          [--param name=value]...
          [--thread t] [--view "x y scale" [--size WxH]] [--out dir]
                                 render the preview and print the final snapshot path. --moment renders a
                                 preset (a moment in dapple.json). --message renders the figure as the person
                                 had it when they sent that message (its tick, seed, parameters and recorded
                                 inputs, and its view for a drawing that draws views); with --mark n, as it was
-                                at the tick mark n was made. --param sets a starting parameter. --thread draws that
+                                at the tick mark n was made. --state renders the state a state link names
+                                (preset=, message=, tick=, seed= and params, as after "state:" in the link).
+                                --param sets a starting parameter. --thread draws that
                                 thread's marks (strokes too) over it, numbered as the person sees them.
                                 --view renders a drawing that draws views (a text param "view") as seen
                                 from work point x,y at the top left, scale screen px per work unit, in a
@@ -104,7 +112,23 @@ function findThread(dir: string, id: string): Thread {
   return t;
 }
 
+/** What a state link is checked against: the figure as it is, and the states the person's messages recorded; null for an SVG. */
+function stateContext(dir: string): StateContext | null {
+  if (mediumOf(readInfo(dir)) === "svg") return null;
+  const manifest = manifestAt(dir);
+  const entries = readJournal(dir);
+  return { accepts: manifest.accepts, moments: manifest.moments, message: (id) => entries.find((e): e is MessageEntry => e.type === "message" && e.id === id)?.figure };
+}
+
+/** Refuse an agent's text whose state links ([words](state:…)) the figure cannot take, naming each and what would be right. */
+function checkStateLinks(dir: string, text: string): void {
+  const problems = stateLinkProblems(text, stateContext(dir));
+  if (problems.length > 0) throw new UsageError(`a state link in your message does not fit the figure, so nothing was sent:\n  ${problems.join("\n  ")}\nA state link is [words](state:key=value&key=value) with preset=, message=, tick=, seed=, view=x,y,scale and the figure's params; codapple render --state "key=value&key=value" renders the state a link names.`);
+}
+
 function message(dir: string, by: Who, thread: string, text: string): MessageEntry {
+  // What an agent offers the person to click is checked before the person sees it.
+  if (by === "agent") checkStateLinks(dir, text);
   const { parts, marks } = parseMarkup(text, () => newId("k"));
   return appendEntry(dir, { type: "message", id: newId("m"), thread, by, parts, marks }) as MessageEntry;
 }
@@ -338,27 +362,48 @@ export function stateRun(dir: string, a: { message: string; mark?: number }): { 
   const recipe = replayRecipe(f, mark?.tick);
   const timed = f.tick !== undefined;
   const params: ParamValues = { ...recipe.params, ...(recipe.inputs === undefined ? mark?.params : {}) };
-  // (One word each: a negative seed or a value that starts with a dash is not read as a flag.)
-  const flags = [`--seed=${recipe.seed}`, ...Object.entries(params).map(([name, v]) => `--param=${name}=${String(v)}`), ...(timed ? [`--ticks=${recipe.at + 1}`] : [])];
-  if (recipe.inputs !== undefined) {
-    const file = join(dir, recipe.inputs);
-    if (!existsSync(file)) throw new UsageError(`the recorded inputs of message ${a.message} are missing (${recipe.inputs})`);
-    const lines = JSON.parse(readFileSync(file, "utf8")) as InputLine[];
-    // A timed run takes no input at or past its horizon; a run without time takes them in order, the first `at`.
-    let taken = 0;
-    const isInput = (e: InputLine): boolean => e.type !== "clock-start" && e.type !== "motion";
-    const upTo = lines.filter((e) => (!isInput(e) ? true : timed ? (e.tick ?? 0) <= recipe.at : ++taken <= recipe.at));
-    const out = join(localDir(dir, "render"), `state-${a.message}${a.mark === undefined ? "" : `-mark${a.mark}`}-inputs.json`);
-    writeFileSync(out, JSON.stringify(upTo, null, 1) + "\n");
-    flags.push(`--inputs=${out}`);
-  }
+  const flags = recipeFlags(dir, { seed: recipe.seed, at: recipe.at, params, timed, name: `state-${a.message}${a.mark === undefined ? "" : `-mark${a.mark}`}`, ...(recipe.inputs === undefined ? {} : { inputs: recipe.inputs }) });
   return { flags, ...(message.view === undefined ? {} : { view: message.view }) };
 }
 
-export function render(dir: string, opts: { out?: string; thread?: Thread; view?: SeenView; moment?: string; ticks?: string; inputs?: string; verify?: boolean; message?: string; mark?: number; params?: string[]; seed?: string } = {}): { snapshot: string; transcript: string; ok: boolean; output: string } {
+/**
+ * The dapple run flags of a recipe: its seed and starting params, its horizon when it has time, and its recorded
+ * inputs (a path in the work) up to the position, written beside the render under `name`.
+ */
+function recipeFlags(dir: string, r: { seed: number; at?: number; params: ParamValues; inputs?: string; timed: boolean; name: string }): string[] {
+  const at = r.at;
+  // (One word each: a negative seed or a value that starts with a dash is not read as a flag.)
+  const flags = [`--seed=${r.seed}`, ...Object.entries(r.params).map(([name, v]) => `--param=${name}=${String(v)}`), ...(r.timed && at !== undefined ? [`--ticks=${at + 1}`] : [])];
+  if (r.inputs === undefined) return flags;
+  const file = join(dir, r.inputs);
+  if (!existsSync(file)) throw new UsageError(`the recorded inputs are missing (${r.inputs})`);
+  const lines = JSON.parse(readFileSync(file, "utf8")) as InputLine[];
+  // A timed run takes no input at or past its horizon; a run without time takes them in order, the first `at`.
+  let taken = 0;
+  const isInput = (e: InputLine): boolean => e.type !== "clock-start" && e.type !== "motion";
+  const upTo = at === undefined ? lines : lines.filter((e) => (!isInput(e) ? true : r.timed ? (e.tick ?? 0) <= at : ++taken <= at));
+  const out = join(localDir(dir, "render"), `${r.name}-inputs.json`);
+  writeFileSync(out, JSON.stringify(upTo, null, 1) + "\n");
+  return [...flags, `--inputs=${out}`];
+}
+
+/** The dapple run of the state a state link names (its query, as in [words](state:…)): what the person gets when they click it. */
+export function linkRun(dir: string, spec: string, size: string | undefined): { flags: string[]; view?: SeenView } {
+  const ctx = stateContext(dir);
+  const { state, problems } = ctx === null ? { state: null, problems: ["this drawing is not a dapple figure"] } : resolveState(spec.replace(/^state:/, ""), ctx);
+  if (state === null) throw new UsageError(`--state ${spec}: ${problems.join("; ")}`);
+  const manifest = manifestAt(dir);
+  const timed = (manifest.accepts?.time ?? "none") !== "none";
+  const inputs = state.inputs === undefined ? undefined : "preset" in state.inputs ? manifest.moments?.[state.inputs.preset]?.inputs : state.inputs.path;
+  // A figure with time and no tick asked for starts afresh on the page, playing: the render is of its usual run.
+  const flags = recipeFlags(dir, { seed: state.seed, params: state.params, timed, name: "state-link", ...(state.at === undefined ? {} : { at: state.at }), ...(inputs === undefined ? {} : { inputs }) });
+  return { flags, ...(state.view === undefined ? {} : { view: parseView(state.view, size) }) };
+}
+
+export function render(dir: string, opts: { out?: string; thread?: Thread; view?: SeenView; moment?: string; ticks?: string; inputs?: string; verify?: boolean; message?: string; mark?: number; params?: string[]; seed?: string; state?: string; size?: string } = {}): { snapshot: string; transcript: string; ok: boolean; output: string } {
   const info = readInfo(dir);
   if (mediumOf(info) === "svg") {
-    if (opts.moment || opts.inputs || opts.ticks || opts.message || opts.mark !== undefined || opts.params?.length || opts.seed) throw new UsageError("a standalone SVG has no presets, states, inputs, ticks or parameters");
+    if (opts.moment || opts.inputs || opts.ticks || opts.message || opts.state !== undefined || opts.mark !== undefined || opts.params?.length || opts.seed) throw new UsageError("a standalone SVG has no presets, states, inputs, ticks or parameters");
     // A static SVG: rasterized in Chrome, the view and marks placed by codapple itself.
     const outDir = resolve(opts.out ?? join(localDir(dir, "render"), opts.view !== undefined ? "view" : opts.thread !== undefined ? "marked" : "latest"));
     mkdirSync(outDir, { recursive: true });
@@ -381,7 +426,9 @@ export function render(dir: string, opts: { out?: string; thread?: Thread; view?
   if (opts.message !== undefined && (scripted || opts.moment !== undefined)) throw new UsageError("--message replaces --moment, --inputs, --ticks and --seed");
   if (opts.mark !== undefined && opts.message === undefined) throw new UsageError("--mark goes with --message: the message the mark is in");
   // A message's state: its own run, and for a drawing that draws views, the view it was sent from.
-  const state = opts.message === undefined ? undefined : stateRun(dir, { message: opts.message, ...(opts.mark === undefined ? {} : { mark: opts.mark }) });
+  if (opts.state !== undefined && (scripted || opts.moment !== undefined || opts.message !== undefined || (opts.params?.length ?? 0) > 0)) throw new UsageError("--state names the whole state (a preset, a message, params, a tick, a seed): give it alone, not with --moment, --message, --inputs, --ticks, --seed or --param");
+  // A state link's state: what the person gets when they click it.
+  const state = opts.state !== undefined ? linkRun(dir, opts.state, opts.size) : opts.message === undefined ? undefined : stateRun(dir, { message: opts.message, ...(opts.mark === undefined ? {} : { mark: opts.mark }) });
   if (state?.view !== undefined && drawsView && opts.view === undefined) opts = { ...opts, view: state.view };
   const moment = opts.moment ?? (scripted || state !== undefined ? undefined : manifest.preview);
   const flags = [
@@ -493,6 +540,7 @@ export async function main(argv: string[]): Promise<void> {
       moment: { type: "string" },
       message: { type: "string" },
       mark: { type: "string" },
+      state: { type: "string" },
       seed: { type: "string" },
       param: { type: "string", multiple: true },
       full: { type: "boolean" },
@@ -569,6 +617,7 @@ export async function main(argv: string[]): Promise<void> {
       transition(t, "done", "agent");
       const said = text.join(" ");
       parseMarkup(said, () => "check"); // a bad mark fails before anything is written
+      checkStateLinks(dir, said);
       const subject = commitSubject(said);
       // A drawing inside this one would never be listed or served: refuse, and say how to make one.
       const nested = nestedWorks(dir);
@@ -644,7 +693,7 @@ export async function main(argv: string[]): Promise<void> {
     case "render": {
       const view = v.view === undefined ? undefined : parseView(v.view, v.size);
       if (v.mark !== undefined && !/^\d+$/.test(v.mark)) throw new UsageError(`--mark takes a mark's number, as in --mark 3; not ${v.mark}`);
-      const r = render(dir, { ...(v.message !== undefined && { message: v.message }), ...(v.mark !== undefined && { mark: Number(v.mark) }), ...(v.param !== undefined && { params: v.param }), ...(v.seed !== undefined && { seed: v.seed }), ...(v.moment !== undefined && { moment: v.moment }), ...(v.inputs !== undefined && { inputs: v.inputs }), ...(v.ticks !== undefined && { ticks: v.ticks }), ...(v.out === undefined ? {} : { out: v.out }), ...(v.thread === undefined ? {} : { thread: findThread(dir, v.thread) }), ...(view === undefined ? {} : { view }) });
+      const r = render(dir, { ...(v.state !== undefined && { state: v.state }), ...(v.size !== undefined && { size: v.size }), ...(v.message !== undefined && { message: v.message }), ...(v.mark !== undefined && { mark: Number(v.mark) }), ...(v.param !== undefined && { params: v.param }), ...(v.seed !== undefined && { seed: v.seed }), ...(v.moment !== undefined && { moment: v.moment }), ...(v.inputs !== undefined && { inputs: v.inputs }), ...(v.ticks !== undefined && { ticks: v.ticks }), ...(v.out === undefined ? {} : { out: v.out }), ...(v.thread === undefined ? {} : { thread: findThread(dir, v.thread) }), ...(view === undefined ? {} : { view }) });
       if (!r.ok) {
         console.error(r.output);
         process.exitCode = 1;

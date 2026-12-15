@@ -295,6 +295,45 @@ or another preset between a mark and the send is not detected. `--mark`
 takes the number `codapple thread` prints, which counts within a thread,
 where the page counts across the conversation.
 
+### State links
+
+The owner, 14 December 2026: "I kind of want the agent to be able to respond
+with input states that you can select, that will take you to that state. So
+it can be like "see here [when the check is checked](?state={checked:true})"
+or something like that, however the points are being made."
+
+The form is the agents' choice: a Markdown link whose target names the state,
+`[when the winds are on](state:winds=true&tick=240)`, a query string after
+`state:` (`src/shared/state-link.ts`). It is a link around words, as in the
+owner's example, and the agent's replies are Markdown already; a query string
+has no braces, which the message markup keeps for marks. The link stays in the
+message's text as written, so it goes through the journal and the CLI's
+markup unchanged, and titles show its words.
+
+The keys: `preset=<name>` (start from that preset), `message=<id>` (from the
+state the person sent that message on), the figure's params by name (starting
+values, typed against `accepts.params`: true or false, a number in its range,
+one of a select's options, text), `tick=<n>` for a figure with time (the run
+of n ticks from the start, the preset or the message, with no other inputs;
+paused there), `seed=<n>`, and `view=x,y,scale` (moves the editor's view, for
+any drawing). `param.<name>=` sets a param called like one of the other keys.
+With no tick, preset or message, a figure with time starts afresh with those
+params and plays, as it does when it loads.
+
+`say`, `ask`, `done` and `decline` check every state link in the agent's text
+against the figure as it is and refuse one it cannot take, naming the link,
+the problem and what would fit (the params, the presets, a value's range), so
+it is fixed before the person sees it. `codapple render --state
+"winds=true&tick=240"` renders the state a link names.
+
+On the page a state link is a chip in the agent's blue, a button (it has the
+role and the keys of one) and never an address: its HTML is written by the
+page from escaped text after the Markdown is cleaned. A click starts the live
+figure at the state, by the path presets and message tags use, and the
+sidebar shows its values. The link is resolved again at the click, against
+the figure as it is then: one that no longer applies (a param gone, a preset
+deleted) starts nothing and a notice says why.
+
 ### Migration
 
 `codapple migrate <work>` builds a temporary figure, reads Dapple's type

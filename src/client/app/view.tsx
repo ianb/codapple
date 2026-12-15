@@ -13,7 +13,8 @@ import { mediumOf } from "../../shared/work.js";
 import type { Dispatch } from "../tea.js";
 import type { Model, Msg, Past, Segment, Tool } from "./model.js";
 import { composerParts } from "./model.js";
-import { sameMessage, seenView, startMessage } from "./update.js";
+import { sameMessage, seenView, startMessage, stateContext } from "./update.js";
+import { STATE_LINK, resolveState } from "../../shared/state-link.js";
 import { FigureControls } from "./figure-controls.js";
 import type { Commit } from "../../shared/protocol.js";
 import { ModelMenu } from "../model-menu.js";
@@ -167,6 +168,13 @@ function startSpec(m: Model, figure: FigureState): StartSpec | null {
     const recipe = figure.manifest?.moments?.[start.preset];
     if (recipe === undefined) return null;
     return { key: `the preset “${start.preset}”`, preset: start.preset, recipe, inputsUrl: recipe.inputs === undefined ? null : `${at("/api/preset/inputs")}?v=${figure.version}&name=${encodeURIComponent(start.preset)}` };
+  }
+  if ("state" in start) {
+    // A state link, resolved against the figure as it is (update refused it already if it no longer applies).
+    const { state } = resolveState(start.state, stateContext(m));
+    if (state === null) return null;
+    const inputsUrl = state.inputs === undefined ? null : "preset" in state.inputs ? `${at("/api/preset/inputs")}?v=${figure.version}&name=${encodeURIComponent(state.inputs.preset)}` : at(`/${state.inputs.path}`);
+    return { key: "that state", preset: state.preset ?? null, recipe: { seed: state.seed, params: state.params, ...(state.at === undefined ? {} : { at: state.at }) }, inputsUrl, fresh: state.fresh };
   }
   const msg = startMessage(m, start);
   if (msg === undefined) return null;
@@ -450,6 +458,24 @@ const STATE_LABEL: Record<Thread["state"], string> = {
  * image ends a run), so a mark stays inline in its sentence. The chips are in
  * the HTML; clicks and hovers on them are heard on the run.
  */
+/**
+ * An agent's text as pieces: its words, and each state link ([words](state:…)) as a chip that is a button. The
+ * chip's HTML is written here from escaped text, after the Markdown is cleaned, so a link can carry no markup and
+ * no address: it never navigates.
+ */
+function statePieces(text: string): Piece[] {
+  const out: Piece[] = [];
+  let from = 0;
+  for (const m of text.matchAll(STATE_LINK)) {
+    if (m.index > from) out.push({ text: text.slice(from, m.index) });
+    const said = m[2]!.split("&").join(", ");
+    out.push({ chip: `<span class="state-link" role="button" tabindex="0" data-state="${escapeHtml(m[2]!)}" title="Take the figure to this state: ${escapeHtml(said)}">${escapeHtml(m[1]! || said)}</span>` });
+    from = m.index + m[0].length;
+  }
+  if (from < text.length) out.push({ text: text.slice(from) });
+  return out;
+}
+
 function AgentBody({ msg, focus, d, numbers, hover }: { msg: MessageEntry; focus: boolean; d: D; numbers: ReadonlyMap<string, number>; hover: string | null }): JSX.Element {
   const runs: (Piece[] | Extract<Part, { image: string }>)[] = [];
   for (const p of msg.parts) {
@@ -459,13 +485,14 @@ function AgentBody({ msg, focus, d, numbers, hover }: { msg: MessageEntry; focus
     }
     const last = runs.at(-1);
     const run = Array.isArray(last) ? last : (runs.push([]), runs.at(-1) as Piece[]);
-    if ("text" in p) run.push({ text: p.text });
+    if ("text" in p) run.push(...statePieces(p.text));
     else if ("mark" in p) {
       const mark = msg.marks.find((k) => k.id === p.mark);
       run.push({ chip: `<span class="chip ${focus ? "lit" : ""} ${hover === p.mark ? "hot" : ""}" data-chip-mark="${escapeHtml(p.mark)}" title="${escapeHtml(mark?.shape.kind ?? "")}">${numbers.get(p.mark) ?? ""} ${escapeHtml(chipName(mark?.shape))}</span>` });
     } else run.push({ chip: `<span class="chip span-end" title="the words before this were said while drawing it">/${numbers.get(p.end) ?? ""}</span>` });
   }
   const chipOf = (e: Event): string | null => ((e.target as HTMLElement).closest?.("[data-chip-mark]") as HTMLElement | null)?.dataset["chipMark"] ?? null;
+  const stateOf = (e: Event): string | null => ((e.target as HTMLElement).closest?.("[data-state]") as HTMLElement | null)?.dataset["state"] ?? null;
   return (
     <div class="body">
       {runs.map((r, i) =>
@@ -475,9 +502,18 @@ function AgentBody({ msg, focus, d, numbers, hover }: { msg: MessageEntry; focus
             class="md"
             dangerouslySetInnerHTML={{ __html: markdownHtml(r) }}
             onClick={(e) => {
+              const state = stateOf(e);
+              if (state !== null) return d({ type: "start", start: { state } });
               const id = chipOf(e);
               const mark = msg.marks.find((k) => k.id === id);
               if (mark !== undefined) d({ type: "showMark", mark: mark.id, shape: mark.shape });
+            }}
+            onKeyDown={(e) => {
+              // A state link is a button: Enter or space presses it (and neither sends the message nor plays time).
+              const state = stateOf(e);
+              if (state === null || (e.key !== "Enter" && e.key !== " ") || e.repeat) return;
+              e.preventDefault();
+              d({ type: "start", start: { state } });
             }}
             onMouseOver={(e) => {
               const id = chipOf(e);

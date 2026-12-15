@@ -80,7 +80,15 @@ function Control({ name, p, value, disabled }: { name: string; p: ParamDecl; val
           {p.multiline === true ? (
             <textarea data-param={name} rows={3} disabled={disabled} maxLength={p.maxLength} placeholder={p.placeholder} value={typeof value === "string" ? value : p.default} onInput={(e) => set(e.currentTarget.value)} />
           ) : (
-            <input type="text" data-param={name} disabled={disabled} maxLength={p.maxLength} placeholder={p.placeholder} value={typeof value === "string" ? value : p.default} onInput={(e) => set(e.currentTarget.value)} />
+            <input type="text" data-param={name} list={p.suggestions === undefined ? undefined : `param-suggestions-${name}`} disabled={disabled} maxLength={p.maxLength} placeholder={p.placeholder} value={typeof value === "string" ? value : p.default} onInput={(e) => set(e.currentTarget.value)} />
+          )}
+          {/* What the figure suggests for this text: offered, and anything else can still be typed. */}
+          {p.multiline !== true && p.suggestions !== undefined && (
+            <datalist id={`param-suggestions-${name}`}>
+              {p.suggestions.map((s) => (
+                <option key={s} value={s} />
+              ))}
+            </datalist>
           )}
         </label>
       );

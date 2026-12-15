@@ -299,7 +299,8 @@ export class JournalError extends Error {
 export function plainText(m: Pick<MessageEntry, "parts" | "marks">): string {
   const marks = new Map(m.marks.map((k) => [k.id, k]));
   return m.parts
-    .map((p) => ("text" in p ? p.text : "mark" in p ? `[${marks.get(p.mark)?.shape.kind ?? "mark"}]` : "end" in p ? "" : "[image]"))
+    // (A state link in an agent's text, [words](state:…), is its words: state-link.ts.)
+    .map((p) => ("text" in p ? p.text.replace(/\[([^\]\n]*)\]\(state:[^)\s]*\)/g, "$1") : "mark" in p ? `[${marks.get(p.mark)?.shape.kind ?? "mark"}]` : "end" in p ? "" : "[image]"))
     .join("")
     .replace(/\s+/g, " ")
     .trim();

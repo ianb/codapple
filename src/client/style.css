@@ -253,3 +253,9 @@ button { font: inherit; color: inherit; }
 /* On a message: the figure's state when it was sent. Click to return the figure there. */
 .figure-tag { display: inline-block; max-width: 250px; margin-left: 6px; padding: 0 6px; border: none; border-radius: 8px; background: #e7f5ff; color: #1864ab; font: inherit; font-size: 11px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; cursor: pointer; }
 .figure-tag:hover { background: #d0ebff; }
+
+/* A state link in an agent's reply: words that take the figure to a state. A button, in the agent's colour, with a mark that says so. */
+.state-link { display: inline; padding: 0 6px 1px; margin: 0 1px; border: 1px solid #a5d8ff; border-radius: 9px; background: #e7f5ff; color: #1864ab; font-weight: 600; cursor: pointer; white-space: normal; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.state-link::before { content: "▸ "; font-weight: 400; }
+.state-link:hover { background: #d0ebff; }
+.state-link:focus-visible { outline: 2px solid #1c7ed6; outline-offset: 1px; }

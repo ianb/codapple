@@ -2,7 +2,9 @@
 // synchronous: no DOM, no clock, no randomness (time comes in on messages; ids
 // come from the session and a counter), so a page's log replays to the same
 // state in Node and in a browser.
-import type { Mark, SeenView, Shape, Vec2 } from "../../shared/journal.js";
+import type { Mark, MessageEntry, SeenView, Shape, Vec2 } from "../../shared/journal.js";
+import { resolveState } from "../../shared/state-link.js";
+import type { StateContext } from "../../shared/state-link.js";
 import { CHAT_THREAD, shapeCenter, viewFromParam } from "../../shared/journal.js";
 import { KINDS } from "../../shared/kinds.js";
 import type { FigureState, TranscribeResult, WorkSnapshot } from "../../shared/protocol.js";
@@ -317,8 +319,11 @@ export function update(m: Model, msg: Msg): Result {
       // A failure of a start since replaced (another was asked for meanwhile) changes nothing.
       if (msg.failed !== undefined && msg.gen !== undefined && msg.gen !== m.startGen) return [m, []];
       if (msg.failed !== undefined) return [{ ...m, start: null, pendingStart: null, startGen: m.startGen + 1, toast: msg.failed }, [{ type: "later", ms: 6000, msg: { type: "toast", text: null } }]];
-      // A state that includes a view (a preset's \`view\` param, the view a message was sent from) brings the editor's view there.
-      const view = startView(m, msg.start);
+      // A state link is checked against the figure as it is now: one that no longer applies starts nothing, and says why.
+      const linked = msg.start !== null && "state" in msg.start ? resolveState(msg.start.state, stateContext(m)) : null;
+      if (linked !== null && linked.state === null) return [{ ...m, toast: `That state no longer applies to the figure: ${linked.problems.join("; ")}` }, [{ type: "later", ms: 8000, msg: { type: "toast", text: null } }]];
+      // A state that includes a view (a preset's \`view\` param, the view a message was sent from, a link's view) brings the editor's view there.
+      const view = linked?.state?.view !== undefined ? viewFromParam(linked.state.view) : startView(m, msg.start);
       // What the person asks for now replaces a start still waiting for its build.
       return [{ ...m, start: msg.start, pendingStart: null, startGen: m.startGen + 1, ...(view === null ? {} : { view: clampView(m, view), fitted: false }) }, []];
     }
@@ -486,6 +491,16 @@ export function update(m: Model, msg: Msg): Result {
   }
 }
 
+/** What a state link is resolved against: the figure on the page and the states its messages recorded. */
+export function stateContext(m: Pick<Model, "work">): StateContext {
+  const manifest = m.work?.figure.manifest;
+  return {
+    accepts: manifest?.accepts,
+    moments: manifest?.moments,
+    message: (id) => m.work?.entries.find((e): e is MessageEntry => e.type === "message" && e.id === id)?.figure,
+  };
+}
+
 /** A start that waited for a build is taken up once the page has that build. */
 function takePending(m: Model): Result {
   const p = m.pendingStart;
@@ -503,6 +518,7 @@ function startView(m: Model, start: Start | null): Model["view"] | null {
   const manifest = m.work?.figure.manifest;
   if (start === null || manifest?.accepts?.params?.["view"]?.type !== "text") return null;
   if ("preset" in start) return viewFromParam(manifest.moments?.[start.preset]?.params?.["view"]);
+  if ("state" in start) return null;
   const seen = startMessage(m, start)?.view;
   return seen === undefined ? null : { scale: seen.scale, x: -seen.x * seen.scale + 0, y: -seen.y * seen.scale + 0 };
 }

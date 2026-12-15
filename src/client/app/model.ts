@@ -21,7 +21,8 @@ export type Tool =
 export type View = { x: number; y: number; scale: number };
 
 /** Where the live figure starts instead of its first image: a preset (a manifest moment), or the state a message was sent on. */
-export type Start = { preset: string } | { message: string };
+/** `state`: the query of a state link in an agent's reply (shared/state-link.ts), resolved against the figure as it is now. */
+export type Start = { preset: string } | { message: string } | { state: string };
 
 /** The figure's tick and params when a mark's gesture began, while it was playing (live.ts `playingNow`). */
 export type Playing = { tick: number; params: ParamValues };
