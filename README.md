@@ -43,7 +43,10 @@ restart and a scrubber. A preset is a named state (a moment in `dapple.json`):
 choose one to start the figure live at it, or Save preset to keep the state
 on show. Each message keeps the figure's state when it was sent, and its tag
 brings the figure back to it. The agent's reply can offer states to click:
-`[with the winds on](state:winds=true&tick=240)`. In the work, `codapple render`
+`[with the winds on](state:winds=true&tick=240)`, or a whole run from an
+inputs file it wrote, `[after the press](state:inputs=tour.json&tick=40)`.
+Presets the agent adds to `dapple.json` appear in the menu at once, without
+restarting the figure. In the work, `codapple render`
 refreshes the manifest and renders the preview. Try `codapple render --moment
 start`, `codapple render --message <id>` for the state a message was sent on,
 or `codapple render --inputs tour.json` for a sequence. For timed

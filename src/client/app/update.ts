@@ -319,6 +319,8 @@ export function update(m: Model, msg: Msg): Result {
       // A failure of a start since replaced (another was asked for meanwhile) changes nothing.
       if (msg.failed !== undefined && msg.gen !== undefined && msg.gen !== m.startGen) return [m, []];
       if (msg.failed !== undefined) return [{ ...m, start: null, pendingStart: null, startGen: m.startGen + 1, toast: msg.failed }, [{ type: "later", ms: 6000, msg: { type: "toast", text: null } }]];
+      // In history the drawing is the commit's, for looking: a link or a tag there starts nothing.
+      if (m.past !== null && msg.start !== null && msg.failed === undefined) return [m, []];
       // A state link is checked against the figure as it is now: one that no longer applies starts nothing, and says why.
       const linked = msg.start !== null && "state" in msg.start ? resolveState(msg.start.state, stateContext(m)) : null;
       if (linked !== null && linked.state === null) return [{ ...m, toast: `That state no longer applies to the figure: ${linked.problems.join("; ")}` }, [{ type: "later", ms: 8000, msg: { type: "toast", text: null } }]];

@@ -31,13 +31,13 @@ import type { SeenView } from "../../shared/journal.js";
 import { at } from "../base.js";
 import type { Medium } from "../../shared/work.js";
 import { still, stillDensity } from "./figure-still.js";
-import { getLive, setFigureInfo, setLive } from "./live.js";
+import { getLive, setFigureInfo, setLive, setPresetKeys } from "./live.js";
 
 /**
  * Where the figure starts: the recipe (a dapple moment), where its recorded inputs are served (null: it has
  * none), and the preset it is, when it is one. `key` names the request, for errors.
  */
-export type StartSpec = { key: string; preset: string | null; recipe: MomentRecipe; inputsUrl: string | null; /** Start afresh with the recipe's params and seed, playing, instead of at a moment. */ fresh?: boolean };
+export type StartSpec = { key: string; preset: string | null; recipe: MomentRecipe; inputsUrl: string | null; /** Start afresh with the recipe's params and seed, playing, instead of at a moment. */ fresh?: boolean; /** Play on from the moment instead of waiting there. */ play?: boolean };
 
 /** `aware`: it draws the view, mounted at `size` (the stage's "WxH"); `wants`: its module declares `view`, so it should, once the stage has a size. */
 /**
@@ -114,8 +114,11 @@ export function FigureHost({ figure, start, startGen, history, medium, width, he
   const seen: SeenView | null = stage === null ? null : { x: -view.x / view.scale, y: -view.y / view.scale, scale: view.scale, width: stage.width, height: stage.height };
   // Read when a figure mounts and on each view change, without making them dependencies of the mount.
   const stageKey = stage === null ? "" : `${stage.width}x${stage.height}`;
-  const latest = useRef({ seen, view, width, height, stageKey, start });
-  latest.current = { seen, view, width, height, stageKey, start };
+  const presets = figure.presets ?? {};
+  const latest = useRef({ seen, view, width, height, stageKey, start, presets });
+  latest.current = { seen, view, width, height, stageKey, start, presets };
+  // The manifest can change under a running figure (a preset added, edited or deleted): the menu follows, the figure stays.
+  if (!history) setPresetKeys(presets);
   // A figure that draws the view is mounted again when the stage's size changes and settles
   // (at once when it had no size to draw at); `remount` counts those.
   const [remount, setRemount] = useState(0);
@@ -292,7 +295,7 @@ export function FigureHost({ figure, start, startGen, history, medium, width, he
       setSummary("");
       // The figure the time bar, the parameters and a message's state are of. History is for looking.
       const handle = layer.over?.mounted ?? null;
-      setLive(handle === null || history ? null : { handle, version, timed: (handle.accepts?.time ?? "none") !== "none", drawsView: layer.aware, preset: spec?.preset ?? null, startedAt: handle.tick });
+      setLive(handle === null || history ? null : { handle, version, timed: (handle.accepts?.time ?? "none") !== "none", drawsView: layer.aware, preset: spec?.preset ?? null, startedAt: handle.tick, presetKey: spec?.preset == null ? null : (latest.current.presets[spec.preset] ?? "") });
       reportWake();
       d({ type: "figureRun", version, ok: true });
       // The stage may have changed size, or the view moved, while it mounted.
@@ -331,8 +334,8 @@ export function FigureHost({ figure, start, startGen, history, medium, width, he
         // The recipe without \`view\`: for a figure that draws the view, the view is the editor's (the model moved it there).
         const { view: _view, ...startParams } = spec?.recipe.params ?? {};
         const startedView = s === null ? "" : viewParam(s);
-        const startAt = (params: Record<string, number | boolean | string>): Pick<MountFigureOptions, "moment" | "momentInputs" | "initialParams" | "seed"> =>
-          spec === null ? {} : spec.fresh === true ? { initialParams: params, ...(spec.recipe.seed === undefined ? {} : { seed: spec.recipe.seed }) } : { moment: { ...spec.recipe, params }, ...(momentInputs === undefined ? {} : { momentInputs }) };
+        const startAt = (params: Record<string, number | boolean | string>): Pick<MountFigureOptions, "moment" | "momentInputs" | "initialParams" | "seed" | "autoplay"> =>
+          spec === null ? {} : spec.fresh === true ? { initialParams: params, ...(spec.recipe.seed === undefined ? {} : { seed: spec.recipe.seed }) } : { moment: { ...spec.recipe, params }, ...(momentInputs === undefined ? {} : { momentInputs }), ...(spec.play === true ? { autoplay: true } : {}) };
         const options: MountFigureOptions = {
           module, ...(manifest && { manifest }), onError: failed,
           // The page's own controls drive the figure through its handle.

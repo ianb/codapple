@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Page } from "playwright-core";
-import { manifestAt, refreshManifest } from "../../src/node/figure.js";
+import { manifestAt, refreshManifest, writeManifest } from "../../src/node/figure.js";
 import { initWork, readJournal } from "../../src/node/work.js";
 import { serve } from "../../src/server/main.js";
 import type { Served } from "../../src/server/main.js";
@@ -298,4 +298,72 @@ test("a message keeps the figure's state and its inputs; the tag returns to it; 
   assert.match(read, /"Windy night": \{"inputs":/);
   // `--param` starts a plain render with a param set.
   assert.deepEqual(rendered(dir, ["--ticks", "10", "--param", "speed=2", "--param", "winds=true"]), { ticks: 10, x: 40, gusts: 0, taps: 0, speed: 2, winds: true });
+});
+
+test("presets change under a running figure: an agent's edit to dapple.json shows in the menu, and nothing restarts; nor does Save preset", async () => {
+  const { page } = opened;
+  // (The agent's edits are made here as it makes them: by writing dapple.json and an inputs file in the work.)
+  const agentWrites = (change: (moments: NonNullable<ReturnType<typeof manifestAt>["moments"]>) => object): void => writeManifest(dir, { ...manifestAt(dir), moments: change(manifestAt(dir).moments ?? {}) as never });
+  const option = (name: string, there: boolean): Promise<unknown> => page.waitForFunction(([n, t]) => Array.from(document.querySelectorAll(".presets option")).some((o) => o.textContent === n) === t, [name, there] as const);
+  // The figure on show keeps its element as long as it is not mounted again.
+  const stamp = (): Promise<void> => page.evaluate(() => void ((document.querySelector(".figure-layer:not(.incoming)") as unknown as { stamped: boolean }).stamped = true));
+  const stamped = (): Promise<boolean> => page.evaluate(() => (document.querySelector(".figure-layer:not(.incoming)") as unknown as { stamped?: boolean }).stamped === true);
+  await page.locator(".presets select").selectOption("@start");
+  await until(page, "f.tick > 5 && !f.paused && f.preset === null && f.params.speed === 1");
+  await page.locator("[data-param=speed]").evaluate((el: HTMLInputElement) => {
+    el.value = "2";
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await until(page, "f.params.speed === 2 && f.tick > 30");
+  await stamp();
+  const before = await live(page);
+  // The agent adds a preset: it is in the menu at once, and the figure plays on with the param as the person set it.
+  agentWrites((moments) => ({ ...moments, "Agent's pick": { at: 44, params: { speed: 4 } } }));
+  await option("Agent's pick", true);
+  await until(page, `f.tick > ${before.tick + 10}`);
+  const after = await live(page);
+  assert.deepEqual({ version: after.version, paused: after.paused, speed: after.params["speed"], preset: after.preset }, { version: before.version, paused: false, speed: 2, preset: null });
+  assert.equal(await stamped(), true, "the figure was not mounted again");
+  // Chosen, it is that preset; the agent edits it, and the menu no longer says the figure is at it. Still no restart.
+  await page.locator(".presets select").selectOption("Agent's pick");
+  await until(page, "f.preset === \"Agent's pick\" && f.tick === 45 && f.params.speed === 4");
+  await stamp();
+  agentWrites((moments) => ({ ...moments, "Agent's pick": { at: 59, params: { speed: 4 } } }));
+  await until(page, "f.preset === null");
+  assert.equal(await page.locator(".presets select").inputValue(), "");
+  assert.deepEqual({ tick: (await live(page)).tick, stamped: await stamped() }, { tick: 45, stamped: true });
+  // Chosen again, it is the edited one. Then the agent deletes it: gone from the menu, the figure as it was.
+  await page.locator(".presets select").selectOption("Agent's pick");
+  await until(page, "f.preset === \"Agent's pick\" && f.tick === 60");
+  await stamp();
+  agentWrites(({ "Agent's pick": _gone, ...moments }) => moments);
+  await option("Agent's pick", false);
+  await until(page, "f.preset === null && f.tick === 60");
+  assert.equal(await stamped(), true);
+  // An edit to a preset's inputs file: no restart either, and choosing the preset afterwards replays the new file.
+  await page.locator(".presets select").selectOption("Windy night");
+  await until(page, "f.preset === 'Windy night' && f.tick === 60 && f.params.speed === 3");
+  await stamp();
+  const file = join(dir, manifestAt(dir).moments!["Windy night"]!.inputs!);
+  writeFileSync(file, JSON.stringify([...(JSON.parse(readFileSync(file, "utf8")) as unknown[]), { tick: 5, type: "param", name: "speed", value: 1 }]));
+  await until(page, "f.preset === null");
+  assert.deepEqual({ tick: (await live(page)).tick, speed: (await live(page)).params["speed"], stamped: await stamped() }, { tick: 60, speed: 3, stamped: true });
+  await page.locator(".presets select").selectOption("Windy night");
+  await until(page, "f.preset === 'Windy night' && f.tick === 60 && f.params.speed === 1");
+  // Save preset from the page: the figure goes on as it is, at the preset just saved.
+  await page.keyboard.press("Escape");
+  await page.locator(".time-bar .play").click();
+  await until(page, "f.tick > 80");
+  await page.locator(".time-bar .play").click();
+  await until(page, "f.paused");
+  await stamp();
+  const at = await live(page);
+  await page.locator(".preset-name").fill("Kept");
+  await page.locator(".preset-save").click();
+  await until(page, "f.preset === 'Kept'");
+  await option("Kept", true);
+  assert.equal(await page.locator(".presets select").inputValue(), "Kept");
+  assert.deepEqual({ ...(await live(page)), preset: null }, { ...at, preset: null });
+  assert.equal(await stamped(), true, "saving did not mount the figure again");
+  assert.equal(manifestAt(dir).moments!["Kept"]!.at, at.tick - 1);
 });

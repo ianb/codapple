@@ -168,4 +168,12 @@ test("a preset of a drawing that draws the view keeps the view, and choosing it 
   assert.deepEqual(message?.figure?.params, {});
   assert.equal(message?.figure?.preset, "Corner");
   assert.ok(message?.view !== undefined);
+  // A state link on a drawing that draws the view: its view is the editor's, and the figure draws it there, live.
+  await page.evaluate(() => (window as unknown as { codapple: { dispatch: (m: unknown) => void } }).codapple.dispatch({ type: "start", start: { state: "view=120,300,3" } }));
+  await page.waitForFunction(() => {
+    const app = (window as unknown as { codapple: { model: () => { view: View; toast: string | null }; figure: () => { preset: string | null; params: Record<string, unknown> } | null } }).codapple;
+    return app.model().view.scale === 3 && app.figure() !== null && app.figure()!.preset === null && app.figure()!.params["view"] === "120 300 3";
+  });
+  assert.deepEqual(await view(), { scale: 3, x: -360, y: -900 });
+  assert.equal(await page.locator(".figure-layer.draws-view:not(.incoming) .figure-fig:nth-child(2) .dapple-svg > svg > g").count(), 1);
 });

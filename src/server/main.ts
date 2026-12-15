@@ -39,7 +39,7 @@ import { KINDS, kindOf } from "../shared/kinds.js";
 import type { Logger } from "./log.js";
 import { makeLogger } from "./log.js";
 import { buildFigure, clientBundler } from "./bundle.js";
-import { checkedMarks, deletePreset, keepFigureState, presetInputs, savePreset } from "./moments.js";
+import { checkedMarks, deletePreset, keepFigureState, presetInputs, savePreset, siblingInputs } from "./moments.js";
 import { MANIFEST, lastSnapshot } from "../node/figure.js";
 import { svgProblem } from "../node/svg.js";
 import { drawingFile, mediumOf } from "../shared/work.js";
@@ -451,13 +451,20 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
     try {
       const { readManifest } = await import("@ianb/dapple/headless");
       const manifest = readManifest(dirname(file));
-      const hash = createHash("sha256").update(result.code).update(JSON.stringify(manifest));
-      for (const recipe of Object.values(manifest.moments ?? {})) {
+      // The version is of what the figure is and how it mounts: its code, and the manifest fields a mount reads
+      // (the declaration and size mirrored from the code, presentation, renderers). The rest of the manifest
+      // (presets, preview, title, description, credits, hosts) reaches the page without a new version, so
+      // the figure on show keeps running: a preset added or edited appears in the menu and nothing restarts.
+      const { inputVersion, accepts, size, images, sound, summary, presentation, renderers } = manifest;
+      const version = createHash("sha256").update(result.code).update(JSON.stringify({ inputVersion, accepts, size, images, sound, summary, presentation, renderers })).digest("hex").slice(0, 12);
+      // Each preset by what it is now, its recipe and its inputs file: the page stops saying the figure is at one that changed.
+      const presets = Object.fromEntries(Object.entries(manifest.moments ?? {}).map(([name, recipe]) => {
+        const hash = createHash("sha256").update(JSON.stringify(recipe));
         if (recipe.inputs) hash.update(readFileSync(join(dirname(file), recipe.inputs)));
-      }
-      const version = hash.digest("hex").slice(0, 12);
+        return [name, hash.digest("hex").slice(0, 12)];
+      }));
       writeFileSync(join(figureDir, `${version}.js`), result.code);
-      return { ok: true, version, manifest };
+      return { ok: true, version, manifest, presets };
     } catch (error) {
       return { ok: false, error: String(error) };
     }
@@ -476,7 +483,7 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
         const result = await buildDrawing(join(dir, drawingFile(medium)));
         if (result.ok) {
           const version = result.version;
-          figure = { version, ...(result.manifest && { manifest: result.manifest }) };
+          figure = { version, ...(result.manifest && { manifest: result.manifest }), ...(result.presets && { presets: result.presets }) };
           log.info("figure.built", { version, ms: Date.now() - started });
         } else {
           // The last good drawing stays up; the error is shown beside it.
@@ -623,6 +630,14 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
       const name = String(preset.name).trim();
       if (figure.error !== undefined || (path === "/api/preset" && !Object.hasOwn(figure.manifest?.moments ?? {}, name))) throw new HttpError(409, "Saved, but the figure does not build with it: " + (figure.error ?? "the preset is not in the new build"));
       return send(res, 200, { name, version: figure.version });
+    }
+    if (method === "GET" && path === "/api/inputs") {
+      // An inputs file beside the figure, by name, for a state link that replays it: as it is in the folder now.
+      try {
+        return send(res, 200, siblingInputs(dir, url.searchParams.get("file") ?? ""));
+      } catch (error) {
+        throw new HttpError(404, error instanceof Error ? error.message : String(error));
+      }
     }
     if (method === "GET" && path === "/api/preset/inputs") {
       // The inputs file of a preset, for the page to mount the figure live at it.

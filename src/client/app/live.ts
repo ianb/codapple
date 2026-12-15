@@ -21,6 +21,8 @@ export type Live = {
   preset: string | null;
   /** The tick it started at: once time has moved from there it is no longer at its preset. */
   startedAt: number;
+  /** That preset's revision (FigureState.presets) when the figure was started at it; null until the page has it (a preset just saved). */
+  presetKey: string | null;
 };
 
 let current: Live | null = null;
@@ -40,9 +42,31 @@ export function ownParams(values: Readonly<Record<string, unknown>>): ParamValue
   return out;
 }
 
-/** The preset the figure is exactly at: the one it started at, while time has not moved and nothing was done to it. */
+/** The presets as they are now, each by its revision: set by the figure host as the manifest changes under a running figure. */
+let presetKeys: Readonly<Record<string, string>> = {};
+
+export function setPresetKeys(keys: Readonly<Record<string, string>>): void {
+  presetKeys = keys;
+}
+
+/**
+ * The preset the figure is exactly at: the one it started at, while time has not moved, nothing was done to it,
+ * and the preset itself is still what it was (an agent can edit or delete it under a running figure).
+ */
 export function presetOf(live: Live | null): string | null {
-  return live === null || live.preset === null || live.handle.tick !== live.startedAt ? null : live.preset;
+  if (live === null || live.preset === null || live.handle.tick !== live.startedAt) return null;
+  const now = presetKeys[live.preset];
+  // A preset saved from this figure a moment ago: its revision is the first one the page hears of.
+  if (live.presetKey === null && now !== undefined) live.presetKey = now;
+  return live.presetKey === null || live.presetKey === now ? live.preset : null;
+}
+
+/** The figure on show was just saved as a preset, at the tick it was at then: it is at that preset, without starting again. */
+export function savedAs(live: Live, a: { name: string; tick: number }): void {
+  if (current !== live) return;
+  live.preset = a.name;
+  live.startedAt = a.tick;
+  live.presetKey = null;
 }
 
 /** Lines of an inputs file that are inputs (not the date, clock start or motion setting it opens with). */

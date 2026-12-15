@@ -9,11 +9,21 @@ export type Commit = { sha: string; at: string; subject: string };
 
 /**
  * The figure as the page loads it. `version` is a hash of the last good
- * bundle (served at /figure.js?v=<version> and kept under .codapple/figures/,
- * so a replay can load the drawing the person saw); `error` is set while the
+ * bundle and of the manifest fields a mount reads (served at
+ * /figure.js?v=<version> and kept under .codapple/figures/, so a replay can
+ * load the drawing the person saw): a new version mounts the figure again.
+ * A change to the presets or the other authored fields alone keeps the
+ * version, and the page takes the new manifest in place; `error` is set while the
  * latest edit fails to build, and the last good version stays shown.
  */
-export type FigureState = { version: string; error?: string; manifest?: Manifest };
+export type FigureState = {
+  version: string;
+  error?: string;
+  /** The manifest as it is now. It can change under one version (see `version`'s note in server/main.ts). */
+  manifest?: Manifest;
+  /** Each preset's revision: a hash of its recipe and its inputs file. */
+  presets?: Record<string, string>;
+};
 /**
  * A preset to save (a dapple manifest moment): the figure build it was recorded on, its name, and the recipe:
  * seed, position, starting params (with \`view\` for a figure that draws the view) and recorded inputs.

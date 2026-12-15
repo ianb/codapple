@@ -5,8 +5,8 @@
 // from the running figure's recording; and each message keeps the inputs of
 // the state it was sent on, as a file in the work.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { MANIFEST } from "../node/figure.js";
 import { FIGURE_FILE, localDir, newId } from "../node/work.js";
 import type { FigureAt, InputLine, ParamValues } from "../shared/journal.js";
@@ -158,4 +158,15 @@ export function checkedMarks<M extends { tick?: unknown; params?: unknown }>(mar
     const { tick, params, ...rest } = k;
     return { ...rest, ...(isPosition(tick) ? { tick, ...(isParams(params) ? { params } : {}) } : {}) } as M;
   });
+}
+
+/**
+ * The parsed content of an inputs file beside the figure, by its name: a JSON file directly in the work folder
+ * (no path, not the manifest), really there (a link out of the folder is refused).
+ */
+export function siblingInputs(dir: string, file: string): unknown {
+  if (!/^[^/\\]+\.json$/.test(file) || file === MANIFEST) throw new Error("An inputs file is a JSON file beside the figure");
+  const path = join(dir, file);
+  if (!existsSync(path) || dirname(realpathSync(path)) !== realpathSync(dir)) throw new Error(`There is no inputs file ${file} in the work`);
+  return JSON.parse(readFileSync(path, "utf8"));
 }

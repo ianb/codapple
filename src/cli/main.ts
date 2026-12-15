@@ -17,8 +17,8 @@ import { fileURLToPath } from "node:url";
 import type { Action, FigureAt, InputLine, MessageEntry, ParamValues, SeenView, Thread, Who } from "../shared/journal.js";
 import { author, authorLine, CHAT_THREAD, describeFigure, describeView, JournalError, markNumbers, oneLine, openThreads, replayRecipe, replyAction, stateFlags, transition, viewFlags } from "../shared/journal.js";
 import { MarkupError, formatMessage, parseMarkup } from "../shared/markup.js";
-import { resolveState, stateLinkProblems } from "../shared/state-link.js";
-import type { StateContext } from "../shared/state-link.js";
+import { resolveState, stateLinkProblems, stateLinks, stateRecipe } from "../shared/state-link.js";
+import type { Clock, ResolvedState, StateContext } from "../shared/state-link.js";
 import { KINDS, kindOf } from "../shared/kinds.js";
 import {
   JOURNAL_FILE,
@@ -47,8 +47,9 @@ Marks: {point x,y} {path x,y x,y …} {area x,y x,y x,y …} {arrow x,y x,y}; a 
 The person's paint is in their messages too: {paint <layer> <size>px x,y …} (or {erase …}) strokes and
 {label x,y Name} names; [n]{…} … {/n} is a span (words said while that stroke was drawn).
 An agent's reply can offer a state of the figure to click: [words](state:key=value&key=value), with
-preset=<name>, message=<id>, tick=<n>, seed=<n>, view=x,y,scale and the figure's params by name
-(param.<name>= for a param called like one of those). say, ask, done and decline refuse a link the
+preset=<name>, message=<id> or inputs=<file beside figure.ts> (replayed), the figure's params by name
+(starting values), tick=<n> (or at=<n> inputs, without time), play=true, seed=<n>, clock=<date|instant>,
+zone=<zone>, motion=reduced|full and view=x,y,scale (param.<name>= for a param called like one of those). say, ask, done and decline refuse a link the
 figure cannot take; render --state "key=value&key=value" renders the state a link names.
 The general chat is the thread "chat": answer it like any other (say --thread chat, then done chat).
 
@@ -75,7 +76,8 @@ the agent's:
                                 had it when they sent that message (its tick, seed, parameters and recorded
                                 inputs, and its view for a drawing that draws views); with --mark n, as it was
                                 at the tick mark n was made. --state renders the state a state link names
-                                (preset=, message=, tick=, seed= and params, as after "state:" in the link).
+                                (preset=, message=, inputs=, tick=, seed=, clock=, motion= and params, as after
+                                "state:" in the link).
                                 --param sets a starting parameter. --thread draws that
                                 thread's marks (strokes too) over it, numbered as the person sees them.
                                 --view renders a drawing that draws views (a text param "view") as seen
@@ -120,15 +122,44 @@ function stateContext(dir: string): StateContext | null {
   return { accepts: manifest.accepts, moments: manifest.moments, message: (id) => entries.find((e): e is MessageEntry => e.type === "message" && e.id === id)?.figure };
 }
 
-/** Refuse an agent's text whose state links ([words](state:…)) the figure cannot take, naming each and what would be right. */
-function checkStateLinks(dir: string, text: string): void {
-  const problems = stateLinkProblems(text, stateContext(dir));
-  if (problems.length > 0) throw new UsageError(`a state link in your message does not fit the figure, so nothing was sent:\n  ${problems.join("\n  ")}\nA state link is [words](state:key=value&key=value) with preset=, message=, tick=, seed=, view=x,y,scale and the figure's params; codapple render --state "key=value&key=value" renders the state a link names.`);
+/**
+ * What dapple says of a link's state as a run: its inputs file is beside the figure, parses, and every line is one
+ * the figure accepts, with its clock and params (the check a preset's recipe gets). Null when it would run.
+ */
+async function runProblem(dir: string, state: ResolvedState): Promise<string | null> {
+  const { momentPlan, momentRun, toTeaModule } = await import("@ianb/dapple/headless");
+  const manifest = manifestAt(dir);
+  const accepts = manifest.accepts ?? {};
+  // The figure's declaration, as dapple reads a module's: the checks need nothing of its code.
+  const module = toTeaModule({ accepts, draw: () => null, init: () => null, update: (m: unknown) => m, ...(accepts.time === "request" ? { wake: () => "never" } : {}) });
+  const inputs = state.inputs;
+  const file = inputs === undefined ? undefined : "file" in inputs ? inputs.file : "preset" in inputs ? manifest.moments?.[inputs.preset]?.inputs : undefined;
+  try {
+    if (inputs !== undefined && "file" in inputs && !existsSync(join(dir, inputs.file))) return `there is no inputs file ${inputs.file} beside figure.ts: write it first (the lines codapple render --inputs takes)`;
+    if (inputs !== undefined && "path" in inputs) momentPlan({ module, moment: stateRecipe(state), name: "state", inputs: JSON.parse(readFileSync(join(dir, inputs.path), "utf8")) });
+    else momentRun(dir, { module, manifest: { moments: { state: { ...stateRecipe(state), ...(file === undefined ? {} : { inputs: file }) } } }, name: "state" });
+    return null;
+  } catch (error) {
+    return `${file === undefined ? "" : `${file}: `}${(error instanceof Error ? error.message : String(error)).replace(/^dapple\.json: /, "")}`;
+  }
 }
 
-function message(dir: string, by: Who, thread: string, text: string): MessageEntry {
+/** Refuse an agent's text whose state links ([words](state:…)) the figure cannot take, naming each and what would be right. */
+async function checkStateLinks(dir: string, text: string): Promise<void> {
+  const ctx = stateContext(dir);
+  const problems = stateLinkProblems(text, ctx);
+  // Those that name a state the figure has are then checked as runs: their inputs, line by line.
+  for (const { link, spec } of stateLinks(text)) {
+    const state = ctx === null ? null : resolveState(spec, ctx).state;
+    const problem = state === null ? null : await runProblem(dir, state);
+    if (problem !== null) problems.push(`${link}: ${problem}`);
+  }
+  if (problems.length > 0) throw new UsageError(`a state link in your message does not fit the figure, so nothing was sent:\n  ${problems.join("\n  ")}\nA state link is [words](state:key=value&key=value) with preset=, message= or inputs=<file beside figure.ts>, tick=, seed=, clock=, zone=, motion=, play=true, view=x,y,scale and the figure's params; codapple render --state "key=value&key=value" renders the state a link names.`);
+}
+
+async function message(dir: string, by: Who, thread: string, text: string): Promise<MessageEntry> {
   // What an agent offers the person to click is checked before the person sees it.
-  if (by === "agent") checkStateLinks(dir, text);
+  if (by === "agent") await checkStateLinks(dir, text);
   const { parts, marks } = parseMarkup(text, () => newId("k"));
   return appendEntry(dir, { type: "message", id: newId("m"), thread, by, parts, marks }) as MessageEntry;
 }
@@ -370,14 +401,17 @@ export function stateRun(dir: string, a: { message: string; mark?: number }): { 
  * The dapple run flags of a recipe: its seed and starting params, its horizon when it has time, and its recorded
  * inputs (a path in the work) up to the position, written beside the render under `name`.
  */
-function recipeFlags(dir: string, r: { seed: number; at?: number; params: ParamValues; inputs?: string; timed: boolean; name: string }): string[] {
+function recipeFlags(dir: string, r: { seed: number; at?: number; params: ParamValues; inputs?: string; timed: boolean; name: string; clock?: Clock; reducedMotion?: boolean }): string[] {
   const at = r.at;
+  const clock = r.clock === undefined ? [] : "date" in r.clock ? [`--date=${r.clock.date}`] : [`--clock=${r.clock.instant}`, ...(r.clock.zone === undefined ? [] : [`--zone=${r.clock.zone}`])];
   // (One word each: a negative seed or a value that starts with a dash is not read as a flag.)
-  const flags = [`--seed=${r.seed}`, ...Object.entries(r.params).map(([name, v]) => `--param=${name}=${String(v)}`), ...(r.timed && at !== undefined ? [`--ticks=${at + 1}`] : [])];
-  if (r.inputs === undefined) return flags;
-  const file = join(dir, r.inputs);
-  if (!existsSync(file)) throw new UsageError(`the recorded inputs are missing (${r.inputs})`);
-  const lines = JSON.parse(readFileSync(file, "utf8")) as InputLine[];
+  const flags = [`--seed=${r.seed}`, ...Object.entries(r.params).map(([name, v]) => `--param=${name}=${String(v)}`), ...(r.timed && at !== undefined ? [`--ticks=${at + 1}`] : []), ...clock];
+  if (r.inputs === undefined && r.reducedMotion === undefined) return flags;
+  const file = r.inputs === undefined ? undefined : join(dir, r.inputs);
+  if (file !== undefined && !existsSync(file)) throw new UsageError(`the recorded inputs are missing (${r.inputs})`);
+  const read = file === undefined ? [] : (JSON.parse(readFileSync(file, "utf8")) as InputLine[]);
+  // The motion setting has no flag: it is a line of the inputs file (one the file has already stands).
+  const lines = r.reducedMotion === undefined || read.some((e) => e.type === "motion") ? read : [{ type: "motion", reduced: r.reducedMotion }, ...read];
   // A timed run takes no input at or past its horizon; a run without time takes them in order, the first `at`.
   let taken = 0;
   const isInput = (e: InputLine): boolean => e.type !== "clock-start" && e.type !== "motion";
@@ -394,9 +428,9 @@ export function linkRun(dir: string, spec: string, size: string | undefined): { 
   if (state === null) throw new UsageError(`--state ${spec}: ${problems.join("; ")}`);
   const manifest = manifestAt(dir);
   const timed = (manifest.accepts?.time ?? "none") !== "none";
-  const inputs = state.inputs === undefined ? undefined : "preset" in state.inputs ? manifest.moments?.[state.inputs.preset]?.inputs : state.inputs.path;
+  const inputs = state.inputs === undefined ? undefined : "preset" in state.inputs ? manifest.moments?.[state.inputs.preset]?.inputs : "file" in state.inputs ? state.inputs.file : state.inputs.path;
   // A figure with time and no tick asked for starts afresh on the page, playing: the render is of its usual run.
-  const flags = recipeFlags(dir, { seed: state.seed, params: state.params, timed, name: "state-link", ...(state.at === undefined ? {} : { at: state.at }), ...(inputs === undefined ? {} : { inputs }) });
+  const flags = recipeFlags(dir, { seed: state.seed, params: state.params, timed, name: "state-link", ...(state.at === undefined ? {} : { at: state.at }), ...(inputs === undefined ? {} : { inputs }), ...(state.clock === undefined ? {} : { clock: state.clock }), ...(state.reducedMotion === undefined ? {} : { reducedMotion: state.reducedMotion }) });
   return { flags, ...(state.view === undefined ? {} : { view: parseView(state.view, size) }) };
 }
 
@@ -600,14 +634,14 @@ export async function main(argv: string[]): Promise<void> {
     case "ask": {
       const [thread, ...text] = need(args, 2, "a thread id and a question");
       transition(findThread(dir, thread!), "ask", "agent");
-      message(dir, "agent", thread!, text.join(" "));
+      await message(dir, "agent", thread!, text.join(" "));
       return act(dir, thread!, "ask", "agent", "");
     }
     case "decline": {
       // The reason is a message (marks and all); the state change carries no note.
       const [thread, ...text] = need(args, 2, "a thread id and a reason");
       transition(findThread(dir, thread!), "decline", "agent");
-      message(dir, "agent", thread!, text.join(" "));
+      await message(dir, "agent", thread!, text.join(" "));
       return act(dir, thread!, "decline", "agent", "");
     }
     case "done": {
@@ -617,7 +651,7 @@ export async function main(argv: string[]): Promise<void> {
       transition(t, "done", "agent");
       const said = text.join(" ");
       parseMarkup(said, () => "check"); // a bad mark fails before anything is written
-      checkStateLinks(dir, said);
+      await checkStateLinks(dir, said);
       const subject = commitSubject(said);
       // A drawing inside this one would never be listed or served: refuse, and say how to make one.
       const nested = nestedWorks(dir);
@@ -666,7 +700,7 @@ export async function main(argv: string[]): Promise<void> {
     }
     case "say": {
       const text = need(args, 1, "text").join(" ");
-      const m = message(dir, "agent", v.thread ?? newId("t"), text);
+      const m = await message(dir, "agent", v.thread ?? newId("t"), text);
       console.log(m.thread);
       return;
     }
@@ -703,14 +737,14 @@ export async function main(argv: string[]): Promise<void> {
       return;
     }
     case "tell": {
-      const m = message(dir, "person", v.thread ?? newId("t"), need(args, 1, "text").join(" "));
+      const m = await message(dir, "person", v.thread ?? newId("t"), need(args, 1, "text").join(" "));
       console.log(m.thread);
       return;
     }
     case "reply": {
       const [thread, ...text] = need(args, 2, "a thread id and text");
       const t = findThread(dir, thread!);
-      message(dir, "person", thread!, text.join(" "));
+      await message(dir, "person", thread!, text.join(" "));
       const action = replyAction(t.state);
       if (action !== null) act(dir, thread!, action, "person", "");
       return;

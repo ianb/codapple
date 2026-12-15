@@ -14,7 +14,7 @@ import type { Dispatch } from "../tea.js";
 import type { Model, Msg, Past, Segment, Tool } from "./model.js";
 import { composerParts } from "./model.js";
 import { sameMessage, seenView, startMessage, stateContext } from "./update.js";
-import { STATE_LINK, resolveState } from "../../shared/state-link.js";
+import { resolveState, stateLinks, stateRecipe } from "../../shared/state-link.js";
 import { FigureControls } from "./figure-controls.js";
 import type { Commit } from "../../shared/protocol.js";
 import { ModelMenu } from "../model-menu.js";
@@ -173,8 +173,9 @@ function startSpec(m: Model, figure: FigureState): StartSpec | null {
     // A state link, resolved against the figure as it is (update refused it already if it no longer applies).
     const { state } = resolveState(start.state, stateContext(m));
     if (state === null) return null;
-    const inputsUrl = state.inputs === undefined ? null : "preset" in state.inputs ? `${at("/api/preset/inputs")}?v=${figure.version}&name=${encodeURIComponent(state.inputs.preset)}` : at(`/${state.inputs.path}`);
-    return { key: "that state", preset: state.preset ?? null, recipe: { seed: state.seed, params: state.params, ...(state.at === undefined ? {} : { at: state.at }) }, inputsUrl, fresh: state.fresh };
+    const inputs = state.inputs;
+    const inputsUrl = inputs === undefined ? null : "preset" in inputs ? `${at("/api/preset/inputs")}?v=${figure.version}&name=${encodeURIComponent(inputs.preset)}` : "file" in inputs ? `${at("/api/inputs")}?file=${encodeURIComponent(inputs.file)}` : at(`/${inputs.path}`);
+    return { key: "that state", preset: state.preset ?? null, recipe: stateRecipe(state), inputsUrl, fresh: state.fresh, ...(state.play === true ? { play: true } : {}) };
   }
   const msg = startMessage(m, start);
   if (msg === undefined) return null;
@@ -466,11 +467,12 @@ const STATE_LABEL: Record<Thread["state"], string> = {
 function statePieces(text: string): Piece[] {
   const out: Piece[] = [];
   let from = 0;
-  for (const m of text.matchAll(STATE_LINK)) {
+  // (A link written inside Markdown code is not one of these: it stays code.)
+  for (const m of stateLinks(text)) {
     if (m.index > from) out.push({ text: text.slice(from, m.index) });
-    const said = m[2]!.split("&").join(", ");
-    out.push({ chip: `<span class="state-link" role="button" tabindex="0" data-state="${escapeHtml(m[2]!)}" title="Take the figure to this state: ${escapeHtml(said)}">${escapeHtml(m[1]! || said)}</span>` });
-    from = m.index + m[0].length;
+    const said = m.spec.split("&").join(", ");
+    out.push({ chip: `<span class="state-link" role="button" tabindex="0" data-state="${escapeHtml(m.spec)}" title="Take the figure to this state: ${escapeHtml(said)}">${escapeHtml(m.words || said)}</span>` });
+    from = m.index + m.link.length;
   }
   if (from < text.length) out.push({ text: text.slice(from) });
   return out;

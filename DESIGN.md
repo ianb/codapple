@@ -234,8 +234,8 @@ there. The menu shows a preset's name only while the figure is exactly at it;
 Save preset (a name field and a button, always there) keeps the state now:
 the seed, the recorded inputs as a sibling file, the params the run started
 with, and the tick. Dapple validates the recipe and the candidate manifest
-before it is installed, and the page then starts the new build at the preset,
-so the state on show stays. Three cases differ:
+before it is installed. Saving does not start the figure again: it runs on,
+and is at the new preset when it was saved exactly as it stood. Three cases differ:
 
 - Paused, with something changed at the tick on show (a param set, a press),
   or at tick 0: dapple records an input at the tick the figure waits at, and
@@ -295,6 +295,30 @@ or another preset between a mark and the send is not detected. `--mark`
 takes the number `codapple thread` prints, which counts within a thread,
 where the page counts across the conversation.
 
+### A change to the presets does not restart the figure
+
+The owner asked on 14 December 2026: "can the agent update the presets, and
+they'll appear live in the editor?" They do. How is the agents' choice:
+
+The figure's `version` is a hash of what the figure is and how it mounts:
+its bundled code and the manifest fields a mount reads (`accepts`, `size`,
+`images`, `sound`, `summary`, `inputVersion`, `presentation`, `renderers`). A
+new version mounts the figure again. Everything else in `dapple.json`
+(`moments`, `preview`, `title`, `description`, `credits`, `sources`,
+`hosts`) and the presets' inputs files reach the page as a new manifest under
+the same version: the Presets menu, the sidebar and what a state link
+resolves against follow, and the figure on show keeps its tick, params and
+pause. (A changed title is therefore not in the figure's accessible
+description until it next mounts.) The server also sends each preset's
+revision, a hash of its recipe and inputs file (`FigureState.presets`): when
+an agent edits or deletes the preset the figure is at, the menu stops saying
+the figure is at it, and nothing restarts. Save preset from the page writes
+the manifest the same way, so it no longer starts the figure again; the
+figure, saved exactly as it stood, is then at that preset. The version still
+names the cached bundle (`.codapple/figures/<version>.js`), guards `POST
+/api/preset` and the preset inputs route, and is what history builds per
+commit.
+
 ### State links
 
 The owner, 14 December 2026: "I kind of want the agent to be able to respond
@@ -309,6 +333,38 @@ owner's example, and the agent's replies are Markdown already; a query string
 has no braces, which the message markup keeps for marks. The link stays in the
 message's text as written, so it goes through the journal and the CLI's
 markup unchanged, and titles show its words.
+
+After reading that a link named a preset, a message's state, params, a tick,
+a seed or a view, the owner asked the same day: "why can't it link to an
+entire state?" So a link carries every field a dapple moment recipe has, and
+names any state a preset can, without a preset being added:
+
+- `inputs=<file>` replays an inputs file beside `figure.ts` that the agent
+  wrote (the file a moment's `inputs` names, the lines `codapple render
+  --inputs` takes): presses, keys, buttons, a param set at a tick. With
+  `tick=<n>` it is replayed to that tick; without, to its end as a moment
+  without `at` is. The link's params are the values the run starts with.
+- `clock=<date>` or `clock=<instant>&zone=<zone>`, and `motion=reduced|full`,
+  for a figure that reads them.
+- `at=<n>` for a figure without time: the first n inputs.
+- `play=true`: play on from the state instead of waiting there.
+
+The file is read from the work folder when the link is clicked (`GET
+/api/inputs?file=`, a JSON file directly in the folder, by name), committed
+or not: `say` does not commit and `done` does. The link holds the file's
+name, not its content, so a later edit to the file changes what the link
+shows, and a deleted file makes the click fail with a notice. Stepped back in
+history the drawing is the commit's, for looking, and a link (or a message's
+tag) starts nothing; back at now, a link in an old reply replays the file as
+it is in the folder now, not as it was at that commit. When the agent writes
+the link, dapple checks the run as it checks a preset's: the file is in the
+folder, parses, and each line is one the figure accepts, with the link and
+the line named in the refusal.
+
+What a link still cannot name, and why: the window a drawing that draws the
+view was in (its pointer inputs are in that window's pixels, so an inputs
+file for one is tied to a window size the link does not set); and the
+person's later inputs after a `play=true` (a link is a state, not a session).
 
 The keys: `preset=<name>` (start from that preset), `message=<id>` (from the
 state the person sent that message on), the figure's params by name (starting
@@ -325,6 +381,9 @@ against the figure as it is and refuse one it cannot take, naming the link,
 the problem and what would fit (the params, the presets, a value's range), so
 it is fixed before the person sees it. `codapple render --state
 "winds=true&tick=240"` renders the state a link names.
+
+A link written inside Markdown code (a code span or a fenced block) is code:
+not offered, not checked.
 
 On the page a state link is a chip in the agent's blue, a button (it has the
 role and the keys of one) and never an address: its HTML is written by the

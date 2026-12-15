@@ -12,7 +12,7 @@ import type { Manifest } from "@ianb/dapple/headless";
 import type { SeenView } from "../../shared/journal.js";
 import { at } from "../base.js";
 import type { Msg } from "./model.js";
-import { getLive, presetNow, presetOf, useFigureInfo, useLive } from "./live.js";
+import { getLive, presetNow, presetOf, savedAs, useFigureInfo, useLive } from "./live.js";
 import type { Live } from "./live.js";
 
 /** How far the scrubber reaches: a quarter past the furthest tick (at least a second past it), and never less than five seconds. */
@@ -126,16 +126,18 @@ function Presets({ manifest, version, seen, d, busy }: { manifest: Manifest; ver
   const save = async (): Promise<void> => {
     const wanted = name.trim();
     const notified = (param: string): boolean => (manifest.accepts?.params?.[param] as { notify?: boolean } | undefined)?.notify === true;
-    const preset = wanted === "" || busy || saving ? null : presetNow(wanted, { seen, notified });
-    if (preset === null) return;
+    const from = getLive();
+    const preset = wanted === "" || busy || saving || from === null ? null : presetNow(wanted, { seen, notified });
+    if (preset === null || from === null) return;
+    const tick = from.handle.tick;
     setSaving(true);
     try {
       const { exact: same, dropped, ...body } = preset;
-      const saved = await post("/api/preset", body);
+      await post("/api/preset", body);
       setName("");
       setNotice(`Saved “${wanted}”${same ? "" : ", one tick on (a preset ends on a whole tick, after anything done while paused)"}${dropped > 0 ? `, without ${dropped} pointer inputs (they depend on the window)` : ""}`);
-      // The saved preset makes a new build of the figure: that build starts at it, so the state on show is kept.
-      d({ type: "start", start: { preset: wanted }, version: saved.version });
+      // The figure goes on as it is: a preset is no new build. Saved exactly as it stands, it is at that preset.
+      if (same && dropped === 0) savedAs(from, { name: wanted, tick });
     } catch (error) {
       setNotice(error instanceof Error ? error.message : String(error));
     } finally {
