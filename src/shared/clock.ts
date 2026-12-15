@@ -1,6 +1,5 @@
-// Ticks as a person reads time. A figure that loops has no last tick, so the
-// Time section shows a clock, which is a familiar thing to see run on, not a
-// count of ticks.
+// Ticks as a person reads time, for the Time section: a clock, and only when
+// the figure is at a moment (paused, or behind the furthest time reached).
 
 /** dapple's fixed tick rate. */
 export const TICKS_PER_SECOND = 60;
@@ -13,7 +12,17 @@ export function clockReading(ticks: number): string {
   return h > 0 ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
 }
 
-/** What the Time section shows: the time now, and the furthest time reached when the figure is behind it. */
-export function timeReading(at: { tick: number; furthest: number }): string {
+/** A figure playing at the front of its time, like a live stream: no moment to name. */
+export function atFront(at: { tick: number; furthest: number; paused: boolean }): boolean {
+  return !at.paused && at.tick >= at.furthest;
+}
+
+/**
+ * What the Time section shows. Nothing while the figure plays at the front: a figure that loops has no
+ * last tick, and a number that only runs up says nothing. Paused or behind, the moment it is at, and the
+ * furthest time reached when it is behind that.
+ */
+export function timeReading(at: { tick: number; furthest: number; paused: boolean }): string {
+  if (atFront(at)) return "";
   return at.tick < at.furthest ? `${clockReading(at.tick)} / ${clockReading(at.furthest)}` : clockReading(at.tick);
 }

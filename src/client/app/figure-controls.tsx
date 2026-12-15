@@ -10,7 +10,7 @@ import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Manifest } from "@ianb/dapple/headless";
 import type { SeenView } from "../../shared/journal.js";
-import { timeReading } from "../../shared/clock.js";
+import { atFront, timeReading } from "../../shared/clock.js";
 import { at } from "../base.js";
 import type { Msg } from "./model.js";
 import { getLive, presetNow, presetOf, savedAs, useFigureInfo, useLive } from "./live.js";
@@ -69,7 +69,8 @@ function TimeBar({ status }: { status: string }): JSX.Element {
       if (getLive() === from) from.handle.seek(tick);
     });
   };
-  const max = held ?? scrubMax(s.furthest);
+  // Playing at the front, the track ends at now: the thumb rests at its right end and holds still. Paused or behind, the track reaches past the furthest tick, so a drag can play time on.
+  const max = held ?? (atFront(s) ? Math.max(1, s.furthest) : scrubMax(s.furthest));
   return (
     <fieldset class="group time-bar" data-time disabled={live === null}>
       <div class="group-title">Time</div>
@@ -93,13 +94,13 @@ function TimeBar({ status }: { status: string }): JSX.Element {
         max={max}
         step={1}
         value={Math.min(s.tick, max)}
-        onPointerDown={() => setHeld(scrubMax(s.furthest))}
+        onPointerDown={() => setHeld(max)}
         onPointerUp={() => setHeld(null)}
         onPointerCancel={() => setHeld(null)}
         onBlur={() => setHeld(null)}
         onInput={(e) => seek(Number(e.currentTarget.value))}
       />
-      {/* A clock, not a count of ticks: a looping figure has no last tick, and a clock changes once a second. The ticks are in the title and the data. */}
+      {/* Empty while the figure plays at the front; the slot keeps its height. The ticks are in the title and the data. */}
       <span class="clock" data-tick={s.tick} data-furthest={s.furthest} title={`tick ${s.tick}; the furthest reached is ${s.furthest}`}>
         {timeReading(s)}
       </span>

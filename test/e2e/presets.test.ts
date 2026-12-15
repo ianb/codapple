@@ -163,6 +163,9 @@ test("the scrubber goes back through what happened and forward past it; dragging
   const { page } = opened;
   await page.locator(".time-bar .play").click();
   await until(page, "f.tick > 90");
+  // Playing at the front: no number, and the thumb at the right end of the track.
+  assert.equal(await page.locator(".time-bar .clock").textContent(), "");
+  assert.ok(await page.locator(".time-bar .scrub").evaluate((el: HTMLInputElement) => el.value === el.max));
   // A real drag on the track: it pauses, and the drawing follows.
   const track = await box(page, ".time-bar .scrub");
   await page.mouse.move(track.x + track.width * 0.5, track.y + track.height / 2);
