@@ -345,3 +345,17 @@ test("successive points use the live caret across text nodes or append after blu
   await point();
   assert.deepEqual((await text.allTextContents()).slice(-2), [" word", " "]);
 });
+
+test("network retry replaces the busy moon until activity resumes", async () => {
+  const page = opened.page;
+  const status = (waiting: boolean) => page.evaluate(wait => {
+    const app = (window as unknown as { codapple: { dispatch: (msg: unknown) => void } }).codapple;
+    app.dispatch({ type: "server", event: { type: "agent", agent: { adapter: "codex", running: true, ...(wait ? { networkSince: Date.now() } : { detail: "writing figure.ts" }) } } });
+  }, waiting);
+  await status(true);
+  await page.locator(".network-wait").waitFor({ timeout: 3000 });
+  assert.match(await page.title(), /Agent reconnecting/);
+  await status(false);
+  await page.locator(".network-wait").waitFor({ state: "detached", timeout: 3000 });
+  assert.match(await page.title(), /^[🌑🌒🌓🌔🌕🌖🌗🌘]/u);
+});

@@ -37,7 +37,7 @@ export type AgentAdapter = {
 export type AgentContext = {
   dir: string;
   log: Logger;
-  status: (s: { running: boolean; detail?: string }) => void;
+  status: (s: { running: boolean; detail?: string; networkSince?: number }) => void;
   mock?: MockOptions;
   /** The agent's standing instructions (a file); a drawing's by default. The studio agent has its own. */
   prompt?: string;
@@ -246,6 +246,7 @@ function cliAgent(ctx: AgentContext, cli: AgentCli): AgentAdapter {
     if (model !== "") ctx.log.info(`agent.${cli.name}-model`, { model });
     const proc = spawn(cli.bin, cli.args(prompt, session, studioOf(ctx.dir), model), { cwd: ctx.dir, env, stdio: ["ignore", "pipe", "pipe"] });
     child = proc;
+    let networkSince: number | undefined;
     let buffer = "";
     proc.stdout?.on("data", (d: Buffer) => {
       buffer += d.toString();
@@ -262,7 +263,17 @@ function cliAgent(ctx: AgentContext, cli: AgentCli): AgentAdapter {
       for (const r of records) {
         const said = cli.read(r);
         if (said.session !== undefined) writeFileSync(sessionFile, said.session);
-        if (said.doing !== undefined && said.doing !== null) ctx.status({ running: true, detail: said.doing });
+        if (cli.name === "codex" && codexReconnecting(r)) {
+          if (networkSince === undefined) {
+            networkSince = Date.now();
+            ctx.log.warn("agent.network-wait", { networkSince });
+            ctx.status({ running: true, networkSince });
+          }
+        } else if (said.doing != null || (networkSince !== undefined && /^(item|turn)\./.test(String(r["type"])))) {
+          if (networkSince !== undefined) ctx.log.info("agent.activity-resumed", { waitedMs: Date.now() - networkSince });
+          networkSince = undefined;
+          ctx.status({ running: true, detail: said.doing ?? "working" });
+        }
         if (said.keep !== false) kept.push(r);
       }
       ctx.log.stream("agent", kept.map((r) => ({ at: new Date().toISOString(), adapter: cli.name, ...r })));
@@ -320,6 +331,13 @@ const CLAUDE: AgentCli = {
     keep: !(r["type"] === "system" && r["subtype"] === "thinking_tokens"),
   }),
 };
+
+// Only an explicit retry from the CLI establishes a network wait. A
+// slow command or one failed websocket attempt can still be healthy.
+export function codexReconnecting(event: Record<string, unknown>): boolean {
+  return event["type"] === "error" && typeof event["message"] === "string"
+    && /^(?:reconnecting\b|waiting for network\b)/i.test(event["message"].trim());
+}
 
 /** What a Codex JSON event says it is doing, in a few words. */
 export function codexActivity(r: Record<string, unknown>): string | null {

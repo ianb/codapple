@@ -154,7 +154,7 @@ const app = startApp<Model, Msg, Effect>({
   view,
   run,
   after: (m) => {
-    if (m.work) setTabTitle(m.work.info.title, m.connection === "live" && m.work.agent.running);
+    if (m.work) setTabTitle(m.work.info.title, m.connection === "live" && m.work.agent.running, m.connection === "live" ? m.work.agent.networkSince : undefined);
     keep(m);
   },
 });

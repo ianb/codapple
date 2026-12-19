@@ -38,7 +38,7 @@ export type PostFigure = Omit<FigureAt, "replay"> & { replay: Omit<FigureAt["rep
 
 /** A model the agent can run on; id "" is the engine's own default. */
 export type AgentModel = { id: string; label: string };
-export type AgentStatus = { adapter: string; running: boolean; detail?: string; model?: string; models?: AgentModel[] };
+export type AgentStatus = { adapter: string; networkSince?: number; running: boolean; detail?: string; model?: string; models?: AgentModel[] };
 
 /** Everything the page needs to draw a work. */
 export type WorkSnapshot = {

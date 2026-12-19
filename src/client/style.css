@@ -270,3 +270,5 @@ button { font: inherit; color: inherit; }
 .references b { position: absolute; left: 4px; top: 4px; background: var(--accent); color: white; border-radius: 20px; min-width: 20px; line-height: 20px; text-align: center; font-size: 12px; }
 .figure-error { cursor: auto; user-select: text; }
 .figure-error summary { cursor: pointer; }
+.network-wait { color: #963f0e; background: #fff1cd; padding: 4px 7px; border-radius: 4px; margin-top: 4px; font-weight: 600; }
+.agent-line .dot.waiting { background: #c46618; }

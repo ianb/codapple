@@ -24,7 +24,7 @@ import { playingNow } from "./live.js";
 import { ParamsPanel } from "./params-panel.js";
 import type { FigureState } from "../../shared/protocol.js";
 import { paste, preview } from "../paste.js";
-import { at } from "../base.js";
+import { at, networkWait } from "../base.js";
 
 type D = Dispatch<Msg>;
 
@@ -770,7 +770,7 @@ function ChatView({ t, d, m, breaks }: { t: Thread | undefined; d: D; m: Model; 
     <section class={`chat state-${t.state}`} data-thread={t.id}>
       {items.map((i) => i.el)}
       {/* Where the agent stands, while it has something to do or a question for you. */}
-      {(t.state === "open" || t.state === "working" || t.state === "question") && <div class="chat-state"><span class={`badge ${t.state}`}>{STATE_LABEL[t.state]}</span></div>}
+      {(t.state === "open" || t.state === "working" || t.state === "question") && <div class="chat-state"><span class={`badge ${t.state}`}>{m.work?.agent.networkSince !== undefined && t.state === "working" ? "waiting for network" : STATE_LABEL[t.state]}</span></div>}
     </section>
   );
 }
@@ -783,6 +783,7 @@ function Conversation({ m, d, entries }: { m: Model; d: D; entries: readonly Ent
   const lastState = [...entries].reverse().find((e) => e.type === "state");
   const progress = lastProgress !== undefined && (lastState === undefined || lastProgress.at > lastState.at) ? lastProgress : undefined;
   const agent = m.work!.agent;
+  const waiting = m.connection === "live" ? agent.networkSince : undefined;
   // The conversation reads from the bottom: it opens on the latest, and follows new messages while you are at the bottom.
   const scroller = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
@@ -814,10 +815,11 @@ function Conversation({ m, d, entries }: { m: Model; d: D; entries: readonly Ent
   return (
     <div class="conversation">
       <div class="agent-line">
-        <span class={`dot ${agent.running ? "busy" : ""}`} /> agent: {agent.adapter}
+        <span class={`dot ${waiting !== undefined ? "waiting" : agent.running ? "busy" : ""}`} /> agent: {agent.adapter}
         <ModelMenu agent={agent} choose={(model) => d({ type: "chooseModel", model })} />
         {agent.detail !== undefined && <span class="detail"> · {agent.detail}</span>}
-        {progress !== undefined && progress.type === "progress" && <div class="progress">{progress.text}</div>}
+        {waiting !== undefined && <div role="status" class="network-wait">{networkWait(waiting)}</div>}
+        {waiting === undefined && progress !== undefined && progress.type === "progress" && <div class="progress">{progress.text}</div>}
       </div>
       <div
         class="threads"
@@ -898,7 +900,7 @@ function TopBar({ m, d }: { m: Model; d: D }): JSX.Element {
       {m.connection === "live" && m.layersShown.render && m.past === null && m.figureRun && m.work?.figure.version && !m.work.figure.error && m.figureRun.version !== m.work.figure.version && (
         <span class="conn" role="status" title="The previous drawing is visible until the new version is ready">Updating drawing…</span>
       )}
-      {m.connection !== "live" && <span class={`conn ${m.connection}`} title="The page lost its link to the codapple server (often a restart); it reconnects by itself">{m.connection === "lost" ? "reconnecting…" : "connecting…"}</span>}
+      {m.connection !== "live" && <span class={`conn ${m.connection}`} title="The page lost its link to the codapple server (often a restart); it reconnects by itself">{m.connection === "lost" ? "reconnecting to Codapple…" : "connecting…"}</span>}
       {m.past === null ? (
         <button class="history-enter" title="Step back through the work's history (←)" onClick={() => d({ type: "historyStep", delta: 1 })}>
           ⟲ history

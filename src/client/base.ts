@@ -10,7 +10,15 @@ const frames = ["🌑", "🌒", "🌓", "🌔", "🌕", "🌖", "🌗", "🌘"];
 let timer: number | undefined;
 let currentTitle: string | undefined;
 
-export function setTabTitle(title: string, running: boolean): void {
+export function networkWait(since: number): string {
+  return "Agent reconnecting since " + new Date(since).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+export function setTabTitle(title: string, running: boolean, networkSince?: number): void {
+  if (networkSince !== undefined) {
+    title = "⚠ Agent reconnecting · " + title;
+    running = false;
+  }
   if (currentTitle === title && running === (timer !== undefined)) return;
   currentTitle = title;
   window.clearInterval(timer);

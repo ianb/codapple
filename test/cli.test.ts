@@ -182,7 +182,10 @@ test("strokes: a thread's strokes and labels in full, numbered as the person see
 });
 
 test("codex activity: the command inside Codex's login-shell wrapper, files written", async () => {
-  const { codexActivity } = await import("../src/server/agents.js");
+  const { codexActivity, codexReconnecting } = await import("../src/server/agents.js");
+  assert.ok(codexReconnecting({ type: "error", message: "Reconnecting... waiting for network (Connection failed: error sending request)" }));
+  assert.ok(!codexReconnecting({ type: "item.completed", message: "Reconnecting..." }));
+  assert.ok(!codexReconnecting({ type: "error", message: "Invalid model" }));
   assert.equal(codexActivity({ type: "item.started", item: { type: "command_execution", command: "/opt/homebrew/bin/bash -lc 'codapple show t-1'" } }), "running codapple show t-1");
   assert.equal(codexActivity({ type: "item.completed", item: { type: "file_change", changes: [{ path: "/w/figure.ts" }] } }), "writing figure.ts");
   assert.equal(codexActivity({ type: "turn.started" }), null);

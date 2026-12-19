@@ -6,7 +6,7 @@ import { render } from "preact";
 import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import "./studio.css";
-import { setTabTitle } from "./base.js";
+import { networkWait, setTabTitle } from "./base.js";
 import { ModelMenu } from "./model-menu.js";
 import type { AgentEntry } from "../shared/journal.js";
 import { CHAT_THREAD, plainText, threads } from "../shared/journal.js";
@@ -97,14 +97,14 @@ function Chat({ s }: { s: StudioState }): JSX.Element {
     if (res === null || !res.ok) return setError("not sent: the server did not answer");
     setDraft("");
   };
-  const busy = s.agent.running;
+  const busy = s.agent.running && s.agent.networkSince === undefined;
   return (
     <aside class="chat">
       <div class="chat-head">
         <span class={`dot ${busy ? "on" : ""}`} />
         studio agent · {s.agent.adapter}
         <ModelMenu agent={s.agent} choose={(model) => void fetch("/api/studio/model", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model }) })} />
-        <span class="doing">{busy ? (s.agent.detail ?? "working") : (s.agent.detail ?? "")}</span>
+        {s.agent.networkSince !== undefined ? <strong role="status" class="network-wait">{networkWait(s.agent.networkSince)}</strong> : <span class="doing">{s.agent.detail ?? (busy ? "working" : "")}</span>}
       </div>
       <div class="messages" ref={list}>
         {messages.length === 0 ? (
@@ -219,7 +219,7 @@ function App(): JSX.Element {
       setLost(false);
       const next = JSON.parse(String(e.data)) as StudioState;
       title = next.title;
-      setTabTitle(title, next.agent.running);
+      setTabTitle(title, next.agent.running, next.agent.networkSince);
       setS(next);
     };
     source.onerror = () => {
