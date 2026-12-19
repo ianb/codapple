@@ -164,7 +164,7 @@ export type Msg =
   | { type: "composeRemoveMark"; mark: string }
   | { type: "composeThread"; thread: string | null }
   /** `t`: the page clock when pressed (ends a recording at that moment). */
-  | { type: "send"; t?: number }
+  | { type: "send"; t?: number; keepFocus?: boolean }
   | { type: "focus"; thread: string | null }
   | { type: "panel"; panel: "threads" | "chat" }
   /** Choose the model this drawing's agent runs on ("" for the engine's default). */

@@ -636,7 +636,7 @@ function Composer({ m, d }: { m: Model; d: D }): JSX.Element {
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
-                  d({ type: "send", t: now() });
+                  d({ type: "send", t: now(), keepFocus: true });
                 }
                 // One undo for the whole message, text and marks: not the browser's, which knows only this span's text.
                 if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {

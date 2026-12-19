@@ -111,7 +111,9 @@ test("paint, point and type; the mock agent answers; the drawing updates", async
 
 test("a second message goes to the same conversation, and the agent takes it again", async () => {
   const page = opened.page;
-  await drive(page, [{ clickOn: "[data-segment='0']" }, { type: "make it **bigger**" }, { key: "Shift+Enter" }, { type: "please" }, { key: "Enter" }]);
+  await drive(page, [{ clickOn: "[data-segment='0']" }, { type: "make it **bigger**" }, { key: "Shift+Enter" }, { type: "please" }, { key: "Enter" }, { type: "Next idea" }]);
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-segment")), "0");
+  assert.equal(await page.locator("[data-segment='0']").textContent(), "Next idea");
   await page.waitForFunction(() => document.querySelectorAll(".chat .message.by-agent").length >= 2 && document.querySelector(".chat .badge") === null, undefined, { timeout: 20000 });
   const [t, ...rest] = await threadStates(page);
   assert.equal(rest.length, 0);

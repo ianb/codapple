@@ -251,7 +251,9 @@ test("a message keeps the figure's state and its inputs; the tag returns to it; 
   assert.deepEqual(rendered(dir, ["--message", first.id]), { ticks: 60, x: 360, gusts: 1, taps: 0, speed: 3, winds: true });
 
   // Play on, change a param on the way, press the drawing (its summary shows the model then), and point while it plays.
-  await page.keyboard.press("Space");
+  // Enter leaves the next draft focused, so Space would type into the message.
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-segment")), "0");
+  await page.locator(".time-bar .play").click();
   await until(page, "f.tick > 90");
   await page.locator("[data-param=winds]").uncheck();
   await until(page, "f.params.winds === false");

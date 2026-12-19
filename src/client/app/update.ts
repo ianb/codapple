@@ -309,7 +309,7 @@ export function update(m: Model, msg: Msg): Result {
       const body = { thread: CHAT_THREAD, parts, marks: c.marks, ...(c.speech === null ? {} : { speech: c.speech }), ...(seen === null ? {} : { view: seen }) };
       return [
         { ...m2, composer: { ...EMPTY_COMPOSER, thread: c.thread, gen: c.gen + 1 }, undo: [], redo: [], typing: false, pending: { ...m2.pending, [id]: "message" }, unsent: { ...m2.unsent, [id]: c } },
-        [{ type: "http", id, method: "POST", path: "/api/message", body }],
+        [{ type: "http", id, method: "POST", path: "/api/message", body }, ...(msg.keepFocus ? [{ type: "focusComposer" } as const] : [])],
       ];
     }
     case "focus":
