@@ -30,14 +30,24 @@ export type StudioWork = { path: string; info: WorkInfo; changed: string | null;
  * dapple.json or SVG work.json; other folders are groups (or anything else) and are looked
  * through. A drawing's own folder is not looked into: drawings do not nest.
  */
-export function listWorks(studio: string): StudioWork[] {
+export function listWorks(studio: string, onUnreadable?: (path: string, error: unknown) => void): StudioWork[] {
   const out: StudioWork[] = [];
   const walk = (dir: string): void => {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       if (!e.isDirectory() || e.name.startsWith(".") || e.name === "node_modules") continue;
       const d = join(dir, e.name);
-      if (isWork(d)) out.push(describe(studio, d));
-      else walk(d);
+      if (!isWork(d)) {
+        walk(d);
+        continue;
+      }
+      try {
+        out.push(describe(studio, d));
+      } catch (error) {
+        // The live studio can retry a partial write on the next scan. CLI
+        // callers still need an error instead of an incomplete inventory.
+        if (!onUnreadable) throw error;
+        onUnreadable(relative(studio, d), error);
+      }
     }
   };
   walk(studio);

@@ -252,7 +252,6 @@ export function initWork(dir: string, info: WorkInfo, opts: { via?: "studio" } =
   }
   const kind = kindOf(info.kind);
   mkdirSync(join(root, "assets"), { recursive: true });
-  writeFileSync(join(root, JOURNAL_FILE), "");
   writeFileSync(join(root, "assets", ".keep"), "");
   writeFileSync(join(root, ".gitignore"), `${LOCAL_DIR}/\n`);
   const medium = mediumOf(info);
@@ -265,6 +264,9 @@ export function initWork(dir: string, info: WorkInfo, opts: { via?: "studio" } =
     writeManifest(root, newManifest(info));
     refreshManifest(root);
   }
+  // isWork recognizes a Dapple drawing as soon as it has both files. Publish
+  // the journal only after refreshManifest has generated the drawing's size.
+  writeFileSync(join(root, JOURNAL_FILE), "");
   // In a studio the repository is the studio's; a work on its own gets one.
   if (studioOf(root) === null && !existsSync(join(root, ".git"))) git(root, ["init", "-q", "-b", "main"]);
   const commit = commitPaths(root, `init: ${kind.title.toLowerCase()}${medium === "svg" ? " (SVG)" : ""}, "${info.title}"`);

@@ -210,19 +210,35 @@ export async function serveStudio(opts: Omit<ServeOptions, "work"> & { studio: s
   const pages = new Set<ServerResponse>();
   let agentStatus: AgentStatus = { adapter: opts.agent, running: false };
   const withModel = (s: AgentStatus): AgentStatus => ({ ...s, model: readModel(dir, opts.agent), models: agentModels(opts.agent) });
+  let unreadable = new Set<string>();
+  const drawings = () => {
+    const skipped = new Set<string>();
+    const works = listWorks(dir, (path, error) => {
+      skipped.add(path);
+      if (!unreadable.has(path)) log.warn("studio.drawing-unreadable", { path, message: String(error) });
+    });
+    unreadable = skipped;
+    return works;
+  };
   const state = (): StudioState => ({
     title: title(),
-    works: listWorks(dir),
+    works: drawings(),
     entries: readJournal(dir),
     agent: withModel(agentStatus),
     kinds: Object.values(KINDS).map((k) => ({ id: k.id, title: k.title, size: k.size, layers: k.layers.map((l) => ({ id: l.id, label: l.label, color: l.color })) })),
   });
   let shown = "";
   const push = (): void => {
-    const text = JSON.stringify(state());
-    if (text === shown) return;
-    shown = text;
-    for (const p of pages) p.write(`data: ${text}\n\n`);
+    // Agent status callbacks run outside the HTTP request error handler.
+    // Keep the last snapshot on a failed scan and retry on the next poll.
+    try {
+      const text = JSON.stringify(state());
+      if (text === shown) return;
+      shown = text;
+      for (const p of pages) p.write(`data: ${text}\n\n`);
+    } catch (error) {
+      log.warn("studio.push-failed", { message: String(error) });
+    }
   };
   noteAgent(dir, opts.agent);
   const agent = makeAgent(opts.agent, {
@@ -235,13 +251,7 @@ export async function serveStudio(opts: Omit<ServeOptions, "work"> & { studio: s
     },
   });
   // Drawings change on their own (their agents work): look again every couple of seconds.
-  const poll = setInterval(() => {
-    try {
-      push();
-    } catch (error) {
-      log.warn("studio.poll-failed", { message: String(error) });
-    }
-  }, 2000);
+  const poll = setInterval(push, 2000);
 
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const url = new URL(req.url ?? "/", "http://localhost");

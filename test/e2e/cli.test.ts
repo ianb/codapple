@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { StateEntry, MessageEntry } from "../../src/shared/journal.js";
@@ -96,5 +96,42 @@ test("the studio's server: state, the person's message, commands, and a drawing'
     assert.match(await (await fetch(`${served.url}template/map`)).text(), /const WORK =/);
   } finally {
     await served.close();
+  }
+});
+
+test("the studio survives agent status updates while a drawing awaits its generated size", async () => {
+  const s = studio();
+  initWork(join(s, "ready"), { kind: "map", medium: "svg", title: "Ready", intention: "", width: 400, height: 300 });
+  const dir = join(s, "pending");
+  mkdirSync(dir);
+  writeFileSync(join(dir, "journal.jsonl"), "");
+  const manifest = { title: "Park", hosts: { codapple: { kind: "map", intention: "" } } };
+  const file = join(dir, "dapple.json");
+  writeFileSync(file, JSON.stringify(manifest));
+
+  // The external adapter reports status synchronously during startup.
+  const server = await serveStudio({ studio: s, port: 0, agent: "external", dev: false, quiet: true });
+  const controller = new AbortController();
+  try {
+    const response = await fetch(server.url + "studio/events", { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]) });
+    const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+    const paths = async (): Promise<string[]> => {
+      while (!buffer.includes("\n\n")) {
+        const { done, value } = await reader.read();
+        assert.ok(!done);
+        buffer += value;
+      }
+      const end = buffer.indexOf("\n\n");
+      const state = JSON.parse(buffer.slice(6, end));
+      buffer = buffer.slice(end + 2);
+      return state.works.map((w: { path: string }) => w.path).sort();
+    };
+    assert.deepEqual(await paths(), ["ready"]);
+    writeFileSync(file, JSON.stringify({ ...manifest, size: { width: 400, height: 300 } }));
+    assert.deepEqual(await paths(), ["pending", "ready"]);
+  } finally {
+    controller.abort();
+    await server.close();
   }
 });
