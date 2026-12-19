@@ -156,9 +156,10 @@ test("history: stepping through commits moves nothing but the picture", async ()
   const count = await page.evaluate(() => (window as unknown as { codapple: { model: () => { work: { history: unknown[] } } } }).codapple.model().work.history.length);
   assert.ok(count >= 3, `${count} commits`);
   const first = await boxes();
-  const subjects = new Set<string>();
+  const subjects = new Set([await page.locator(".scrubber .subject").innerText()]);
   for (let i = 1; i < count; i++) {
     await drive(page, [{ clickOn: ".scrubber button[title^='Older']" }]);
+    await page.waitForFunction(pos => document.querySelector<HTMLInputElement>(".scrubber input")?.valueAsNumber === pos, count - 1 - i);
     subjects.add(await page.locator(".scrubber .subject").innerText());
     assert.equal(await boxes(), first, `after ${i} steps`);
   }
@@ -281,6 +282,7 @@ export function draw(d: DrawTools<typeof accepts>, m: Model) {
 
 test("paste places a numbered image at the caret and sends the reference", async () => {
   const page = opened.page;
+  await page.keyboard.press("Escape");
   const box = page.locator(".composer");
   await box.locator(".seg-text").last().fill("");
   await page.keyboard.type("Look here");
