@@ -47,11 +47,12 @@ export type Shape =
    * person rubbed out this layer here ("no mountains here").
    */
   | { kind: "paint"; layer: string; size: number; points: Vec2[]; erase?: boolean }
+  | { kind: "image"; src: string }
   /** A name to letter on the picture at a place ("call this Varrow"). */
   | { kind: "label"; at: Vec2; text: string };
 
 /** Where a mark is, as one point: its place, or the middle of its points' bounds. */
-export function shapeCenter(s: Shape): Vec2 {
+export function shapeCenter(s: Exclude<Shape, { kind: "image" }>): Vec2 {
   const pts = s.kind === "point" || s.kind === "label" ? [s.at] : s.kind === "arrow" ? [s.from, s.to] : s.points;
   if (pts.length === 0) return [0, 0];
   const xs = pts.map((p) => p[0]);

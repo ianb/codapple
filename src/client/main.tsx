@@ -2,6 +2,7 @@
 // run its effects. State the person would lose on a reload (tools, view,
 // unsaved paint, a half-written message) is kept in sessionStorage, so a
 // reload after a code change puts them back where they were.
+import { uploaded } from "./paste.js";
 import { figureNow, getLive, presetOf } from "./app/live.js";
 import type { PostMessage } from "../shared/protocol.js";
 import "@ianb/dapple/browser/figure.css";
@@ -77,6 +78,7 @@ function run(e: Effect, dispatch: Dispatch<Msg>, model: () => Model, flushView: 
       const body = e.path === "/api/message" ? withFigure(e.body as PostMessage, model()) : e.body;
       httpQueue = httpQueue.then(async () => {
         try {
+          if (e.path === "/api/message") await uploaded((body as PostMessage).marks);
           const res = await fetch(at(e.path), { method: e.method, headers: { "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
           dispatch({ type: "reply", id: e.id, ok: res.ok, data: await res.json() });
         } catch (error) {

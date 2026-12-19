@@ -283,6 +283,9 @@ export function update(m: Model, msg: Msg): Result {
       // Typing is one undo step per word: a space (or a deletion run's end) closes it.
       return [changed(m, { ...m, composer: { ...m.composer, segments } }, !/\s$/.test(msg.text)), []];
     }
+    case "pasteReady": return [{ ...m }, []];
+    case "pasteImage":
+      return addMark(m, { kind: "image", src: msg.src }, msg.t);
     case "composeRemoveMark":
       return [changed(m, { ...m, composer: withoutMark(m.composer, msg.mark) }), []];
     case "composeThread":
@@ -339,6 +342,7 @@ export function update(m: Model, msg: Msg): Result {
       return [{ ...m, panel: msg.panel, focus: msg.panel === "chat" ? CHAT_THREAD : thread, composer: { ...m.composer, thread } }, []];
     }
     case "showMark": {
+      if (msg.shape.kind === "image") return [m, []];
       // Pan so the mark sits near the middle (the zoom stays), and light it for a moment.
       const lit = { ...m, flashMark: msg.mark, hoverMark: null };
       if (m.stage === null) return [lit, [{ type: "later", ms: 1600, msg: { type: "flashEnd", mark: msg.mark } }]];

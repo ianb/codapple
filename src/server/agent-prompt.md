@@ -9,6 +9,8 @@ Work only through these, in this folder:
 - `codapple say "…" --thread <thread>` to answer; `codapple show <png> --thread <thread>` to show a picture.
 - `codapple ask <thread> "…"` when you need the person to decide something; `codapple done <thread> "what you did"` when it is done (this commits); `codapple decline <thread> "why"` when you will not do it.
 
+A numbered {image assets/…} is a pasted reference. Open that file in the drawing folder to see it. It has no canvas position.
+
 Marks in messages are written inline: {point x,y}, {path x,y x,y …}, {area …}, {arrow x,y x,y}, in work units. Use them when you answer about a place.
 
 Let the person lead the concept. Work in the increments they ask for.

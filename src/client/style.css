@@ -263,3 +263,10 @@ button { font: inherit; color: inherit; }
 .track-volume input { flex: 1; min-width: 0; }
 .track-credit { margin: 4px; overflow-wrap: anywhere; line-height: 1.4; color: var(--muted); }
 .track-credit summary { cursor: pointer; }
+
+.references { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; }
+.references a { position: relative; flex: none; }
+.references img { display: block; height: 96px; max-width: 200px; object-fit: contain; border-radius: 5px; background: var(--paper); }
+.references b { position: absolute; left: 4px; top: 4px; background: var(--accent); color: white; border-radius: 20px; min-width: 20px; line-height: 20px; text-align: center; font-size: 12px; }
+.figure-error { cursor: auto; user-select: text; }
+.figure-error summary { cursor: pointer; }

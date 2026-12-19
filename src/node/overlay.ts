@@ -19,6 +19,7 @@ export function shownMarks(t: Thread): Shown[] {
 export function onScreen(shape: Shape, v: SeenView): Shape {
   const p = ([x, y]: Vec2): Vec2 => [(x - v.x) * v.scale, (y - v.y) * v.scale];
   switch (shape.kind) {
+    case "image": return shape;
     case "point":
     case "label":
       return { ...shape, at: p(shape.at) };
@@ -38,7 +39,7 @@ export function onScreen(shape: Shape, v: SeenView): Shape {
  */
 export function overlayFigure(opts: { marks: Shown[]; kind: Kind; view?: SeenView }): string {
   const v = opts.view;
-  const marks = opts.marks.map((s) => ({ shape: v === undefined ? s.mark.shape : onScreen(s.mark.shape, v), n: s.n, color: s.color }));
+  const marks = opts.marks.filter(s => s.mark.shape.kind !== "image").map((s) => ({ shape: v === undefined ? s.mark.shape : onScreen(s.mark.shape, v), n: s.n, color: s.color }));
   const viewed = v === undefined ? "" : `
 export const size = { width: ${Math.round(v.width)}, height: ${Math.round(v.height)} };
 export const accepts = { ...base.accepts, params: { ...base.accepts.params,

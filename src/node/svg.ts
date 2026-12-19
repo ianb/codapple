@@ -68,6 +68,7 @@ function badge(at: Vec2, n: number, color: string): string {
 function markSvg(shape: Shape, n: number, color: string, layerColors: Record<string, string>): string {
   const line = `stroke="${color}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"`;
   switch (shape.kind) {
+    case "image": return "";
     case "point":
       return badge(shape.at, n, color);
     case "path":

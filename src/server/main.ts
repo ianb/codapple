@@ -7,7 +7,7 @@
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
-import { readdirSync, createReadStream, existsSync, realpathSync, readFileSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, renameSync, readdirSync, createReadStream, existsSync, realpathSync, readFileSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
 import type { FSWatcher } from "node:fs";
 import { dirname, extname, join, normalize, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
@@ -81,6 +81,7 @@ class HttpError extends Error {
 
 const TYPES: Record<string, string> = {
   ".png": "image/png",
+  ".webp": "image/webp",
   ".jpg": "image/jpeg",
   ".webm": "audio/webm",
   ".ogg": "audio/ogg",
@@ -457,6 +458,13 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
   // --- the figure ----------------------------------------------------------
   let figure: FigureState = { version: "" };
   const figureDir = localDir(dir, "figures");
+  const drafts = localDir(dir, "pastes");
+  const pasted = /^paste-[a-f0-9-]{36}\.(png|jpg|webp)$/;
+  for (const name of readdirSync(drafts).filter(name => pasted.test(name))) {
+    const file = join(drafts, name);
+    const stat = lstatSync(file, { throwIfNoEntry: false });
+    if (stat?.isFile() && Date.now() - stat.mtimeMs > 7 * 86400000) rmSync(file, { force: true });
+  }
   const figureCode = (version: string): string | null => {
     const file = join(figureDir, `${version}.js`);
     return /^[0-9a-f]{12}$/.test(version) && existsSync(file) ? readFileSync(file, "utf8") : null;
@@ -747,7 +755,22 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
       if (!/^[0-9a-f]{4,40}$/.test(sha)) throw new HttpError(400, "not a commit");
       return send(res, 200, { entries: journalAt(dir, sha), figure: await figureAt(sha) });
     }
+    if (method === "POST" && path.startsWith("/api/paste/")) {
+      const name = path.slice("/api/paste/".length);
+      if (!pasted.test(name)) throw new HttpError(400, "invalid image name");
+      const bytes = await body(req, 16 * 1024 * 1024);
+      const valid = name.endsWith(".png") ? bytes.subarray(0, 8).toString("hex") === "89504e470d0a1a0a"
+        : name.endsWith(".jpg") ? bytes.subarray(0, 3).toString("hex") === "ffd8ff"
+        : bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP";
+      if (!valid) throw new HttpError(400, "invalid image format");
+      writeFileSync(join(drafts, name), bytes, { flag: "wx" });
+      return send(res, 200, {});
+    }
     if (method === "GET" && path.startsWith("/assets/")) {
+      const name = path.slice("/assets/".length);
+      if (pasted.test(name) && lstatSync(join(drafts, name), { throwIfNoEntry: false })?.isFile()) {
+        return send(res, 200, readFileSync(join(drafts, name)), TYPES[extname(name)]);
+      }
       const file = normalize(join(dir, decodeURIComponent(path)));
       if (!file.startsWith(join(dir, "assets") + sep) || !existsSync(file)) throw new HttpError(404, "no such asset");
       const type = TYPES[extname(file)] ?? "application/octet-stream";
@@ -766,6 +789,20 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
       } catch (error) {
         throw new HttpError(400, error instanceof Error ? error.message : String(error));
       }
+      const marks = checkedMarks(post.marks);
+      for (const { shape } of marks) {
+        if (shape.kind !== "image") continue;
+        const name = shape.src.slice("assets/".length);
+        if (shape.src !== "assets/" + name || !pasted.test(name)) throw new HttpError(400, "invalid image reference");
+        const assets = join(dir, "assets");
+        mkdirSync(assets, { recursive: true });
+        if (!lstatSync(assets).isDirectory()) throw new HttpError(400, "invalid assets directory");
+        const target = join(assets, name);
+        if (lstatSync(target, { throwIfNoEntry: false })?.isFile()) continue; // retry
+        const draft = join(drafts, name);
+        if (!lstatSync(draft, { throwIfNoEntry: false })?.isFile()) throw new HttpError(400, "missing image, please paste again");
+        renameSync(draft, target);
+      }
       const existing = post.thread === undefined ? undefined : threads(readJournal(dir)).get(post.thread);
       const thread = existing?.id ?? (post.thread === CHAT_THREAD ? CHAT_THREAD : newId("t"));
       const entry = appendEntry(dir, {
@@ -774,7 +811,7 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
         thread,
         by: "person",
         parts: post.parts,
-        marks: checkedMarks(post.marks),
+        marks,
         ...(post.speech === undefined ? {} : { speech: post.speech }),
         ...(figureAt === undefined ? {} : { figure: figureAt }),
         ...(post.view === undefined ? {} : { view: post.view }),

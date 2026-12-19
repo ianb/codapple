@@ -23,6 +23,7 @@ import type { StartSpec } from "./figure-host.js";
 import { playingNow } from "./live.js";
 import { ParamsPanel } from "./params-panel.js";
 import type { FigureState } from "../../shared/protocol.js";
+import { paste, preview } from "../paste.js";
 import { at } from "../base.js";
 
 type D = Dispatch<Msg>;
@@ -92,6 +93,7 @@ function shapeEl(shape: Shape, color: string, label: string, key: string, scale:
     </g>
   );
   switch (shape.kind) {
+    case "image": return <g />;
     case "point":
       return <g key={key} data-mark={key}>{badge(shape.at)}</g>;
     case "path":
@@ -295,14 +297,17 @@ function Stage({ m, d, shownMarks }: { m: Model; d: D; shownMarks: Shown[] }): J
             ))}
           </g>
           <g class={`marks ${anyHot ? "has-hot" : ""}`}>
-            {shownMarks.map((s) => (
+            {shownMarks.map((s) => {
+              const shape = s.mark.shape;
+              if (shape.kind === "image") return null;
+              return (
               <g key={s.mark.id} class={`mark ${isHot(s) ? "hot" : ""} ${s.sent ? "sent" : ""}`}>
                 {shapeEl(s.mark.shape, s.color, String(s.n), s.mark.id, scale)}
                 {/* Its chip was clicked: rings that pulse out from it, so the eye finds it. */}
                 {s.mark.id === m.flashMark &&
-                  [0, 1].map((i) => <circle key={`${m.flashMark}-${i}`} class={`flash-ring ring-${i}`} cx={shapeCenter(s.mark.shape)[0]} cy={shapeCenter(s.mark.shape)[1]} r={18 / scale} fill="none" stroke={s.color} stroke-width={3 / scale} />)}
+                  [0, 1].map((i) => <circle key={`${m.flashMark}-${i}`} class={`flash-ring ring-${i}`} cx={shapeCenter(shape)[0]} cy={shapeCenter(shape)[1]} r={18 / scale} fill="none" stroke={s.color} stroke-width={3 / scale} />)}
               </g>
-            ))}
+            ); })}
           </g>
           {g?.kind === "mark" && g.points.length > 0 && <g class="gesture">{gestureEl(g.shape, g.points, scale)}</g>}
           {m.hover !== null && tool.mode === "paint" && g?.kind !== "pan" && (
@@ -582,6 +587,7 @@ function MessageView({ msg, focus, d, numbers, hover, shown, decl }: { msg: Mess
       </div>
       {msg.by === "agent" ? <AgentBody msg={msg} focus={focus} d={d} numbers={numbers} hover={hover} /> : (
       <div class="body">
+        <References marks={msg.marks} numbers={numbers} />
         {msg.parts.map((p, i) => {
           // The person's text keeps its line breaks as typed.
           if ("text" in p) return <span key={i} class="typed">{p.text}</span>;
@@ -607,6 +613,17 @@ function MessageView({ msg, focus, d, numbers, hover, shown, decl }: { msg: Mess
   );
 }
 
+function References({ marks, numbers }: { marks: readonly Mark[]; numbers: ReadonlyMap<string, number> }): JSX.Element | null {
+  const images = marks.flatMap(({ id, shape }) => shape.kind === "image" ? [{ id, src: shape.src }] : []);
+  if (!images.length) return null;
+  return <div class="references">{images.map(({ id, src }) => (
+    <a key={id} href={preview(src)} target="_blank" rel="noopener noreferrer" title="Open full image">
+      <img src={preview(src)} alt={"Reference " + numbers.get(id)} />
+      <b>{numbers.get(id)}</b>
+    </a>
+  ))}</div>;
+}
+
 function Composer({ m, d }: { m: Model; d: D }): JSX.Element {
   const c = m.composer;
   const rec = c.recording;
@@ -621,6 +638,7 @@ function Composer({ m, d }: { m: Model; d: D }): JSX.Element {
   };
   return (
     <div class="composer">
+      <References marks={c.marks} numbers={numbers} />
       <div class="segments" onClick={(e) => e.target === e.currentTarget && document.querySelector<HTMLElement>(`[data-segment="${lastText}"]`)?.focus()}>
         {c.segments.map((s: Segment, i) =>
           "text" in s ? (
@@ -629,6 +647,13 @@ function Composer({ m, d }: { m: Model; d: D }): JSX.Element {
               class="seg-text"
               data-segment={i}
               contentEditable
+              onPaste={(e) => {
+                const files = Array.from(e.clipboardData?.files ?? []).filter(f => f.type.startsWith("image/"));
+                if (!files.length) return;
+                e.preventDefault();
+                caretAt(i);
+                for (const file of files) paste(file, d);
+              }}
               onInput={(e) => {
                 d({ type: "composeText", index: i, text: e.currentTarget.textContent ?? "" });
                 caretAt(i);

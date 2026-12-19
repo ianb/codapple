@@ -278,3 +278,41 @@ export function draw(d: DrawTools<typeof accepts>, m: Model) {
     await server.close();
   }
 });
+
+test("paste places a numbered image at the caret and sends the reference", async () => {
+  const page = opened.page;
+  const box = page.locator(".composer");
+  await box.locator(".seg-text").last().fill("");
+  await page.keyboard.type("Look here");
+  await page.keyboard.press("Home");
+  for (let i = 0; i < 4; i++) await page.keyboard.press("ArrowRight");
+  await box.locator(".seg-text").last().evaluate(async el => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 140;
+    canvas.height = 80;
+    const ctx = canvas.getContext("2d")!;
+    ctx.fillStyle = "teal";
+    ctx.fillRect(0, 0, 140, 80);
+    const data = new DataTransfer();
+    const blob = await new Promise<Blob>(resolve => canvas.toBlob(b => resolve(b!)));
+    data.items.add(new File([blob], "image.png", { type: "image/png" }));
+    el.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }));
+  });
+  await page.keyboard.type("right ");
+  const n = await box.locator(".references b").innerText();
+  assert.match(n, /^\d+$/);
+  assert.ok((await box.locator(".chip").last().innerText()).includes(n + " image"));
+  assert.deepEqual(await box.locator(".seg-text").allTextContents(), ["Look", " right here"]);
+  await page.waitForFunction(() => document.querySelector<HTMLImageElement>(".composer .references img")?.naturalWidth === 140);
+  if (SHOTS) await box.screenshot({ path: join(SHOTS, "paste.png") });
+  await page.keyboard.press("Enter");
+  const img = page.locator(".message .references img").last();
+  await img.waitFor();
+  const src = await img.getAttribute("src");
+  assert.match(src!, /assets\/paste-.*\.png/);
+  assert.ok(existsSync(join(work, "assets", src!.split("/").pop()!)));
+  const text = execFileSync(process.execPath, [join(process.cwd(), "bin/codapple.js"), "thread", "chat"], { cwd: work, encoding: "utf8" });
+  assert.ok(text.includes("[" + n + "]{image assets/" + src!.split("/").pop() + "}"));
+  await img.evaluate(el => (el as HTMLImageElement).decode());
+  assert.equal(await img.evaluate(el => (el as HTMLImageElement).naturalWidth), 140);
+});

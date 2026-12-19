@@ -9,7 +9,7 @@ import type { ServerEvent, FigureState, TranscribeResult, WorkSnapshot } from ".
 import type { Stroke } from "../../shared/work.js";
 
 /** The shapes the Point-at tools make (paint and label marks come from the paint and label tools). */
-export type MarkShape = Exclude<Shape["kind"], "paint" | "label">;
+export type MarkShape = Exclude<Shape["kind"], "paint" | "label" | "image">;
 
 export type Tool =
   | { mode: "paint"; layer: string; erase: boolean }
@@ -161,6 +161,8 @@ export type Msg =
   | { type: "viewReset" }
   | { type: "stageSize"; width: number; height: number }
   | { type: "composeText"; index: number; text: string }
+  | { type: "pasteReady" }
+  | { type: "pasteImage"; src: string; t: number }
   | { type: "composeRemoveMark"; mark: string }
   | { type: "composeThread"; thread: string | null }
   /** `t`: the page clock when pressed (ends a recording at that moment). */

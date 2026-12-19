@@ -69,3 +69,7 @@ the work. Standalone SVG works need no conversion.
 `pnpm test:e2e` needs local servers, headless Chrome, GPU access and the
 voice tools above. See the [browser checklist](test/e2e/README.md) for
 headless screenshots and [AGENTS.md](AGENTS.md) for the development loop.
+
+### Pasting a reference
+
+Paste a PNG, JPEG or WebP (up to 16 MiB each) into the message box. A numbered mark goes at the caret. Click its preview above the box for the full image, or remove the mark with ×. Pasted files wait in the drawing’s local `.codapple/pastes/` directory. Opening a drawing clears unsent files older than seven days. Sending moves the images into `assets/` so the agent can open the paths shown by `codapple thread`. They can be committed with the drawing.

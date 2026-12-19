@@ -113,6 +113,8 @@ export function formatShape(s: Shape): string {
       return `{arrow ${p(s.from)} ${p(s.to)}}`;
     case "paint":
       return `{${s.erase === true ? "erase" : "paint"} ${s.layer} ${r(s.size)}px ${s.points.map(p).join(" ")}}`;
+    case "image":
+      return "{image " + s.src + "}";
     case "label":
       return `{label ${p(s.at)} ${s.text.replace(/[{}]/g, "")}}`;
   }
