@@ -52,7 +52,7 @@ test("wait prints the open thread as a JSON line", () => {
 
 test("read mentions the guidance and the threads", () => {
   const out = run(["read"]);
-  assert.match(out, /guidance: A request that describes a map is enough to draw it from/);
+  assert.match(out, /guidance: .*For a broad idea, prepare a canvas and palette for the person to direct next/);
   assert.match(out, /intention: a map of islands/);
   assert.match(out, /^accepts: {"time":"none"} summary: false$/m);
   assert.doesNotMatch(out, /pnpm dapple (manifest|run)/);
