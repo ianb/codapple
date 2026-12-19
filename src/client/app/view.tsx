@@ -410,7 +410,7 @@ function Toolbar({ m, d }: { m: Model; d: D }): JSX.Element {
               <span class="swatch" style={{ background: l.color }} />
               {l.label}
             </>,
-            `Paint ${l.label.toLowerCase()}: rough strokes, as many as you like`,
+            l.hint ?? `Paint ${l.label.toLowerCase()}: rough strokes, as many as you like`,
           ),
         )}
         {/* Always there, so the sidebar does not move; they act on a brush, and are dimmed without one. */}

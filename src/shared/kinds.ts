@@ -6,6 +6,7 @@
 export type LayerDef = {
   id: string;
   label: string;
+  hint?: string;
   /** The preview color of paint on this layer, as the page draws it. */
   color: string;
   /** An area layer is filled shapes (land); a line layer is strokes (rivers). */
@@ -36,11 +37,14 @@ export const KINDS: Readonly<Record<string, Kind>> = {
       { id: "mountains", label: "Mountains", color: "#a08a6a", mode: "area", size: 36 },
       { id: "water", label: "Water", color: "#7fb0cc", mode: "area", size: 40 },
       { id: "rivers", label: "Rivers", color: "#3f7fae", mode: "line", size: 6 },
+      { id: "shapes", label: "Shapes", color: "#d86a48", mode: "area", size: 32, hint: "Dab or block in a shape, then say what it is, like a building or a garden." },
+      { id: "lines", label: "Lines", color: "#7042a0", mode: "line", size: 6, hint: "Trace a line, then say what it means, like a path or a fence." },
     ],
     size: [1200, 860],
     guidance: [
       "A request that describes a map is enough to draw it from, in words alone; one that describes nothing (a blank start) gets nothing drawn. When the person paints, the paint is rough intent, not exact edges: land on the ocean base, then mountains, inland water and rivers.",
       "Interpret it like a mapmaker: coastlines can be roughened, rivers should run downhill to water, ranges can follow the painted mass.",
+      "Shapes and lines are open-ended. Use the words and pointing around each mark to interpret it. One line might be a path and the next a fence. A shape might locate a building or show its footprint. The colors identify the brushes. If the meaning is unclear, ask what the mark represents before adding features.",
       "Labels are names to letter on the map; a label with an area names that region.",
       "A large map the person zooms into: draw its terrain in dapple regions with cull boxes, and keep marks inside a coast by testing points against it, not by a d.clip or d.mask around all of the terrain (measured: such a clip made each frame of a pan five times slower).",
     ].join(" "),

@@ -25,8 +25,10 @@ const LOOK: Record<string, { color: string }> = {
   mountains: { color: "#a08a6a" },
   water: { color: "#7fb0cc" },
   rivers: { color: "#3f7fae" },
+  shapes: { color: "#d86a48" },
+  lines: { color: "#7042a0" },
 };
-const ORDER = ["land", "water", "mountains", "rivers"];
+const ORDER = ["land", "water", "mountains", "rivers", "shapes", "lines"];
 
 function stroke(d: DrawTools, s: Stroke, color: string): Drawing {
   const erase = s.erase === true;

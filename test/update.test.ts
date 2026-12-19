@@ -63,6 +63,25 @@ test("a stroke is a paint mark in the message being written, at the caret; nothi
   assert.deepEqual(fx, [{ type: "focusComposer" }]);
 });
 
+test("a map message can describe a line and a shape independently", () => {
+  const { m } = fold(plain(), [
+    { type: "composeText", index: 0, text: "Follow this path" },
+    { type: "tool", tool: { mode: "paint", layer: "lines", erase: false } },
+    ptr("down", 10, 20, 100), ptr("move", 70, 40, 120), ptr("up", 70, 40, 130),
+    { type: "composeText", index: 2, text: " to the shop" },
+    { type: "composeCaret", index: 2, offset: " to the shop".length },
+    { type: "tool", tool: { mode: "paint", layer: "shapes", erase: false } },
+    ptr("down", 85, 40, 200), ptr("up", 85, 40, 220),
+  ]);
+  assert.deepEqual(m.composer.marks.map((mark) => mark.shape), [
+    { kind: "paint", layer: "lines", size: 6, points: [[10, 20], [70, 40]] },
+    { kind: "paint", layer: "shapes", size: 32, points: [[85, 40]] },
+  ]);
+  assert.deepEqual(m.composer.segments, [
+    { text: "Follow this path" }, { mark: m.composer.marks[0]!.id }, { text: " to the shop" }, { mark: m.composer.marks[1]!.id }, { text: " " },
+  ]);
+});
+
 test("erase and layer/size choices shape the stroke", () => {
   const m = fold(plain(), [
     { type: "tool", tool: { mode: "paint", layer: "rivers", erase: true } },
