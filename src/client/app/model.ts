@@ -174,6 +174,7 @@ export type Msg =
   /** A mark's chip in the conversation was clicked: light it up and bring it near the middle of the view. */
   | { type: "showMark"; mark: string; shape: Shape }
   | { type: "flashEnd"; mark: string }
+  | { type: "composeEnd" }
   | { type: "composeCaret"; index: number; offset: number }
   /** Start the live figure at a preset or a message's state (null: afresh). `failed`: the host could not start there, and says why. */
   /** `version`: the figure build the start is for, when it may not have arrived yet. */

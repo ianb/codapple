@@ -318,3 +318,30 @@ test("paste places a numbered image at the caret and sends the reference", async
   await img.evaluate(el => (el as HTMLImageElement).decode());
   assert.equal(await img.evaluate(el => (el as HTMLImageElement).naturalWidth), 140);
 });
+
+test("successive points use the live caret across text nodes or append after blur", async () => {
+  const page = opened.page;
+  const text = page.locator(".composer .seg-text");
+  await page.click(tool({ mode: "mark", shape: "point" }));
+  await text.last().fill("Look");
+  await page.keyboard.press("End");
+  const point = () => drive(page, [{ click: [310, 325] }]);
+  await point();
+  await page.keyboard.type("here too");
+  // A browser can put the typed suffix in another text node, for
+  // instance after a spelling correction or a formatted paste.
+  await text.last().evaluate(el => {
+    const suffix = (el.firstChild as Text).splitText(5);
+    getSelection()!.collapse(suffix, suffix.length);
+    el.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  });
+  await point();
+  assert.equal((await text.allTextContents())[1], " here too");
+  await page.keyboard.type("last word");
+  await text.last().evaluate(el => getSelection()!.collapse(el.firstChild!, 5));
+  await point();
+  assert.deepEqual((await text.allTextContents()).slice(-2), [" last", " word"]);
+  await text.last().evaluate(el => el.blur());
+  await point();
+  assert.deepEqual((await text.allTextContents()).slice(-2), [" word", " "]);
+});

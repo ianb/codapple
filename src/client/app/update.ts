@@ -334,6 +334,8 @@ export function update(m: Model, msg: Msg): Result {
     }
     case "figureRun":
       return [{ ...m, figureRun: { version: msg.version, ok: msg.ok, ...(msg.error === undefined ? {} : { error: msg.error }) } }, []];
+    case "composeEnd":
+      return [{ ...m, composer: { ...m.composer, caret: null } }, []];
     case "composeCaret":
       return [{ ...m, composer: { ...m.composer, caret: { index: msg.index, offset: msg.offset } } }, []];
     case "panel": {

@@ -188,6 +188,18 @@ function startSpec(m: Model, figure: FigureState): StartSpec | null {
   return { key: "that message's state", preset, recipe, inputsUrl: inputs === undefined ? null : at(`/${inputs}`) };
 }
 
+// Selection offsets are relative to one node. The model stores an offset
+// into the whole segment's textContent, including any earlier siblings.
+function liveCaret() {
+  const segment = document.activeElement?.closest<HTMLElement>(".seg-text");
+  const sel = getSelection();
+  if (!segment || !sel?.focusNode || !segment.contains(sel.focusNode)) return null;
+  const before = document.createRange();
+  before.selectNodeContents(segment);
+  before.setEnd(sel.focusNode, sel.focusOffset);
+  return { index: Number(segment.dataset["segment"]), offset: before.toString().length };
+}
+
 function Stage({ m, d, shownMarks }: { m: Model; d: D; shownMarks: Shown[] }): JSX.Element {
   const info = m.work!.info;
   const kind = m.kind!;
@@ -206,9 +218,11 @@ function Stage({ m, d, shownMarks }: { m: Model; d: D; shownMarks: Shown[] }): J
     if (phase === "down" && tool.mode !== "pan" && e.button !== 1) {
       const sheet = ref.current!.querySelector(".sheet")!.getBoundingClientRect();
       if (e.clientX < sheet.left || e.clientX >= sheet.right || e.clientY < sheet.top || e.clientY >= sheet.bottom) return;
+      // Read before pointer capture or a label input can move focus.
+      const caret = liveCaret();
+      d(caret ? { type: "composeCaret", ...caret } : { type: "composeEnd" });
+      if (caret && tool.mode !== "label") e.preventDefault();
     }
-    // Keep the insertion point while placing a mark.
-    if (phase === "down" && (tool.mode === "mark" || tool.mode === "paint") && document.activeElement?.matches(".seg-text")) e.preventDefault();
     const hand = tool.mode === "pan" && e.button !== 1;
     // A declared drag belongs to the figure. Middle drag still moves the sheet.
     if (hand && target.closest(".dapple-stage") && (accepts?.pointer?.includes("drag") || accepts?.pinch)) return;
@@ -631,9 +645,9 @@ function Composer({ m, d }: { m: Model; d: D }): JSX.Element {
   const lastText = c.segments.length - 1;
   // The caret's place goes in the model, so a mark made next lands there (and a replay knows where it went).
   const caretAt = (index: number): void => {
-    const sel = getSelection();
-    if (sel === null || sel.rangeCount === 0) return;
-    const offset = sel.focusOffset;
+    const caret = liveCaret();
+    if (caret?.index !== index) return;
+    const { offset } = caret;
     if (c.caret === null || c.caret.index !== index || c.caret.offset !== offset) d({ type: "composeCaret", index, offset });
   };
   return (
