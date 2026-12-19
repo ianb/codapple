@@ -38,7 +38,7 @@ import { listWorks, runStudio, template, touches } from "../node/studio.js";
 import { KINDS, kindOf } from "../shared/kinds.js";
 import type { Logger } from "./log.js";
 import { makeLogger } from "./log.js";
-import { buildFigure, clientBundler, resolverStamp } from "./bundle.js";
+import { buildFigure, clientBundler, resolverStamp, headless } from "./bundle.js";
 import { checkedMarks, deletePreset, keepFigureState, presetInputs, savePreset, siblingInputs } from "./moments.js";
 import { MANIFEST, lastSnapshot } from "../node/figure.js";
 import { svgProblem } from "../node/svg.js";
@@ -489,7 +489,7 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
     const result = await buildFigure(file);
     if (!result.ok) return result;
     try {
-      const { readManifest } = await import("@ianb/dapple/headless");
+      const { readManifest } = await headless();
       const manifest = readManifest(dirname(file));
       // The version is of what the figure is and how it mounts: its code, and the manifest fields a mount reads
       // (the declaration and size mirrored from the code, presentation, renderers). The rest of the manifest

@@ -101,22 +101,26 @@ export function drawingResolver(bundleUrl: string) {
     }));
   }
 
-  let cached: { stamp: string; module: Promise<typeof import("@ianb/dapple/bundle")> } | undefined;
-  async function resolver() {
-    const stamp = resolverStamp();
-    if (!cached || cached.stamp !== stamp) cached = { stamp, module: tsImport(bundleUrl, import.meta.url) };
-    const current = cached;
-    try { return await current.module; }
-    catch (error) {
-      if (cached === current) cached = undefined;
-      throw error;
-    }
+  function loader<T>(url: string) {
+    let cached: { stamp: string; module: Promise<T> } | undefined;
+    return async () => {
+      const stamp = resolverStamp();
+      if (!cached || cached.stamp !== stamp) cached = { stamp, module: tsImport(url, import.meta.url) };
+      const current = cached;
+      try { return await current.module; }
+      catch (error) {
+        if (cached === current) cached = undefined;
+        throw error;
+      }
+    };
   }
-  return { resolverStamp, resolver };
+  const resolver = loader<typeof import("@ianb/dapple/bundle")>(bundleUrl);
+  const headless = loader<typeof import("@ianb/dapple/headless")>(import.meta.resolve("@ianb/dapple/headless"));
+  return { resolverStamp, resolver, headless };
 }
 
-const { resolverStamp, resolver } = drawingResolver(import.meta.resolve("@ianb/dapple/bundle"));
-export { resolverStamp };
+const { resolverStamp, resolver, headless } = drawingResolver(import.meta.resolve("@ianb/dapple/bundle"));
+export { resolverStamp, headless };
 
 /** Bundle the work's figure for the page (dapple's bundler: only the imports a figure may make). */
 export async function buildFigure(entry: string): Promise<FigureBuild> {

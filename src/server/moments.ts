@@ -7,6 +7,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { headless } from "./bundle.js";
 import { MANIFEST } from "../node/figure.js";
 import { FIGURE_FILE, localDir, newId } from "../node/work.js";
 import type { FigureAt, InputLine, ParamValues } from "../shared/journal.js";
@@ -39,7 +40,7 @@ function worthKeeping(inputs: readonly InputLine[]): boolean {
 
 /** The parsed inputs file of a preset, for the page to mount the figure at it; [] when the recipe names none. */
 export async function presetInputs(dir: string, name: string): Promise<unknown> {
-  const { readManifest } = await import("@ianb/dapple/headless");
+  const { readManifest } = await headless();
   const moments = readManifest(dir).moments ?? {};
   const recipe = Object.hasOwn(moments, name) ? moments[name] : undefined;
   if (recipe === undefined) throw new Error("No such preset");
@@ -48,7 +49,7 @@ export async function presetInputs(dir: string, name: string): Promise<unknown> 
 
 /** Install a manifest with one moment changed, after dapple has validated it against the figure as it is. */
 async function installMoments(dir: string, change: (moments: Record<string, unknown>) => Record<string, unknown>): Promise<void> {
-  const { figureManifest, readManifest } = await import("@ianb/dapple/headless");
+  const { figureManifest, readManifest } = await headless();
   const path = join(dir, MANIFEST);
   const original = readFileSync(path, "utf8");
   const manifest = readManifest(dir);
@@ -73,7 +74,7 @@ async function installMoments(dir: string, change: (moments: Record<string, unkn
  * declaration), before it is installed; a recipe the figure would refuse is not saved.
  */
 export async function savePreset(dir: string, preset: SavePreset): Promise<void> {
-  const { momentPlan, readManifest } = await import("@ianb/dapple/headless");
+  const { momentPlan, readManifest } = await headless();
   const manifest = readManifest(dir);
   const name = typeof preset.name === "string" ? preset.name.trim() : "";
   // (A leading @ is the menu's own: "@start" is From the start.)
@@ -97,7 +98,7 @@ export async function savePreset(dir: string, preset: SavePreset): Promise<void>
 
 /** Remove a preset and its inputs file (when no other preset uses the file). The preview's preset stays: renders use it. */
 export async function deletePreset(dir: string, name: string): Promise<void> {
-  const { readManifest } = await import("@ianb/dapple/headless");
+  const { readManifest } = await headless();
   const manifest = readManifest(dir);
   const moments = manifest.moments ?? {};
   const recipe = Object.hasOwn(moments, name) ? moments[name] : undefined;
