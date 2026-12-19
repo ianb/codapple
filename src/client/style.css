@@ -238,7 +238,7 @@ button { font: inherit; color: inherit; }
 .figure-controls button:hover:not(:disabled) { background: #f0ebe3; }
 .figure-controls button:disabled { opacity: 0.45; cursor: default; }
 .figure-controls .play { flex: 1 1 0; text-align: left; }
-.figure-controls .restart { flex: none; width: 32px; padding: 0; }
+.figure-controls .next-frame, .figure-controls .restart { flex: none; width: 32px; padding: 0; }
 .figure-controls .scrub { display: block; width: calc(100% - 8px); height: 18px; margin: 2px 4px 0; box-sizing: border-box; }
 /* One line each, of fixed height, there whether or not it says anything; long text is cut short (its title has it all). */
 .figure-controls .line, .figure-controls .clock { display: block; height: 16px; line-height: 16px; margin: 0 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }

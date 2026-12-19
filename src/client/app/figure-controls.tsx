@@ -83,6 +83,15 @@ function TimeBar({ status, track, span }: { span: number; status: string; track:
       <button class="play" title={s.paused ? "Play (space)" : "Pause (space)"} data-paused={s.paused} onClick={toggle}>
         {s.paused ? "▶ Play" : "❙❙ Pause"}
       </button>
+      <button class="next-frame" title="Pause and advance one frame" aria-label="Next frame" onClick={() => {
+        const from = getLive();
+        if (!from?.timed) return;
+        cancel();
+        from.handle.setPaused(true);
+        from.handle.seek(from.handle.tick + 1);
+      }}>
+        ▶︎│
+      </button>
       <button class="restart" title="Start again from the first tick; what was recorded is cleared" onClick={() => {
         cancel();
         getLive()?.handle.restart();

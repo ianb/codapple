@@ -120,6 +120,10 @@ test("time: the bar plays, pauses and restarts; space toggles; nothing moves as 
   await page.waitForTimeout(150);
   assert.equal((await live(page)).tick, at, "paused: the tick holds");
   assert.equal(await slots(), playing, "pausing moves no control");
+  const step = page.getByRole("button", { name: "Next frame" });
+  await step.click();
+  await step.click();
+  await until(page, `f.paused && f.tick === ${at + 2}`);
   // Space, with focus on the page (not in the text box): play, then pause.
   await page.locator(".topbar .title").click();
   await page.keyboard.press("Space");
@@ -184,6 +188,8 @@ test("the scrubber goes back through what happened and forward past it; dragging
   await until(page, "f.tick === 30");
   assert.equal((await live(page)).furthest, furthest, "going back keeps what was recorded");
   await page.locator(`.time-bar .clock[data-tick="30"][data-furthest="${furthest}"]`).filter({ hasText: /^0:00 \/ 0:0\d$/ }).waitFor();
+  await page.getByRole("button", { name: "Next frame" }).click();
+  await until(page, `f.tick === 31 && f.paused && f.furthest === ${furthest}`);
   // Past the furthest tick: time is played on, with no inputs.
   await seek(furthest + 100);
   await until(page, `f.tick === ${furthest + 100} && f.furthest === ${furthest + 100} && f.paused`);
