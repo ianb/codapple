@@ -115,6 +115,8 @@ function run(e: Effect, dispatch: Dispatch<Msg>, model: () => Model, flushView: 
       return;
     }
     case "focusComposer": {
+      // A late transcription or failed request must not interrupt another field.
+      if (document.activeElement?.matches("input, textarea, select, [contenteditable]:not(.seg-text)")) return;
       // Inserting a mark replaces the text spans. Restore the caret before typing can resume.
       flushView();
       // At the model's caret, or the end of the last text.
