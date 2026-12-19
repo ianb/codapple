@@ -163,9 +163,9 @@ test("the scrubber goes back through what happened and forward past it; dragging
   const { page } = opened;
   await page.locator(".time-bar .play").click();
   await until(page, "f.tick > 90");
-  // Playing at the front: no number, and the thumb at the right end of the track.
+  // Playing at the front still leaves the initial range available.
   assert.equal(await page.locator(".time-bar .clock").textContent(), "");
-  assert.ok(await page.locator(".time-bar .scrub").evaluate((el: HTMLInputElement) => el.value === el.max));
+  assert.ok(await page.locator(".time-bar .scrub").evaluate((el: HTMLInputElement) => Number(el.max) >= 300 && Number(el.max) >= Number(el.value)));
   // A real drag on the track: it pauses, and the drawing follows.
   const track = await box(page, ".time-bar .scrub");
   await page.mouse.move(track.x + track.width * 0.5, track.y + track.height / 2);
@@ -322,6 +322,10 @@ test("presets change under a running figure: an agent's edit to dapple.json show
   await until(page, "f.params.speed === 2 && f.tick > 30");
   await stamp();
   const before = await live(page);
+  const manifest = manifestAt(dir);
+  writeManifest(dir, { ...manifest, hosts: { ...manifest.hosts, codapple: { ...manifest.hosts?.codapple as object, durationSeconds: 45 } } });
+  await page.waitForFunction(() => document.querySelector<HTMLInputElement>(".time-bar .scrub")?.max === "2700");
+  assert.equal(await stamped(), true, "changing the time span does not restart the figure");
   // The agent adds a preset: it is in the menu at once, and the figure plays on with the param as the person set it.
   agentWrites((moments) => ({ ...moments, "Agent's pick": { at: 44, params: { speed: 4 } } }));
   await option("Agent's pick", true);

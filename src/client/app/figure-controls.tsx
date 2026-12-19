@@ -10,7 +10,7 @@ import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Manifest } from "@ianb/dapple/headless";
 import type { SeenView } from "../../shared/journal.js";
-import { atFront, clockReading, timeReading } from "../../shared/clock.js";
+import { atFront, clockReading, timeReading, timelineTicks } from "../../shared/clock.js";
 import { at } from "../base.js";
 import type { Msg } from "./model.js";
 import { getLive, presetNow, presetOf, savedAs, useFigureInfo, useLive } from "./live.js";
@@ -28,7 +28,7 @@ function toggle(): void {
 }
 
 /** A figure with time has the section from the start (dimmed until the figure runs), so nothing moves when it does. */
-function TimeBar({ status, track }: { status: string; track: NonNullable<Manifest["presentation"]>["soundtrack"] }): JSX.Element {
+function TimeBar({ status, track, span }: { span: number; status: string; track: NonNullable<Manifest["presentation"]>["soundtrack"] }): JSX.Element {
   const music = useLive((l) => {
     const audio = l?.handle.soundtrack;
     return audio && { audio, duration: audio.durationTicks, muted: audio.muted, volume: audio.volume, error: audio.error };
@@ -73,8 +73,8 @@ function TimeBar({ status, track }: { status: string; track: NonNullable<Manifes
       if (getLive() === from) from.handle.seek(tick);
     });
   };
-  // Playing at the front, the track ends at now: the thumb rests at its right end and holds still. Paused or behind, the track reaches past the furthest tick, so a drag can play time on.
-  const max = held ?? (music?.duration || (atFront(s) ? Math.max(1, s.furthest) : scrubMax(s.furthest)));
+  // Keep the full authored span available from the first frame. Longer recordings stay reachable.
+  const max = held ?? (music?.duration || Math.max(span, atFront(s) ? s.furthest : scrubMax(s.furthest)));
   return (
     <fieldset class="group time-bar" data-time disabled={live === null}>
       <div class="group-title">{track ? "Soundtrack" : "Time"}</div>
@@ -235,9 +235,10 @@ function cuesOf(manifest: Manifest): string {
 export function FigureControls({ manifest, version, seen, d }: { manifest: Manifest; version: string; seen: SeenView | null; d: (msg: Msg) => void }): JSX.Element {
   const info = useFigureInfo();
   const cues = cuesOf(manifest);
+  const host = manifest.hosts?.codapple as { durationSeconds?: unknown } | undefined;
   return (
     <div class="figure-controls">
-      {(manifest.accepts?.time ?? "none") !== "none" && <TimeBar status={info.status} track={manifest.presentation?.soundtrack} />}
+      {(manifest.accepts?.time ?? "none") !== "none" && <TimeBar span={timelineTicks(host?.durationSeconds)} status={info.status} track={manifest.presentation?.soundtrack} />}
       <Presets manifest={manifest} version={version} seen={seen} d={d} busy={info.busy} />
       {(cues !== "" || manifest.summary === true) && (
         <div class="group figure-info" data-figure-info>

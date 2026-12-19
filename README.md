@@ -39,7 +39,11 @@ Choose `--medium svg` to edit `drawing.svg` itself as the source.
 
 Use the hand tool for figure input. A figure's parameters are in the sidebar.
 A figure with time has a time bar by the drawing: play, pause (space),
-restart and a scrubber. A preset is a named state (a moment in `dapple.json`):
+restart and a scrubber. For a loop, set `hosts.codapple.durationSeconds` in
+`dapple.json` to the length of one pass in seconds. The initial range covers
+at least five seconds and expands with playback. A soundtrack uses the
+length of the recording. Editing the range leaves the animation running.
+A preset is a named state (a moment in `dapple.json`):
 choose one to start the figure live at it, or Save preset to keep the state
 on show. Each message keeps the figure's state when it was sent, and its tag
 brings the figure back to it. The agent's reply can offer states to click:

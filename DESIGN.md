@@ -214,8 +214,9 @@ and pauses unless the focus is in text, a menu or a checkbox (making a mark
 puts the caret in the message, where a space is a space). Dragging the
 scrubber pauses, and the drawing follows the drag: back, dapple replays the
 recorded inputs to that tick, so the state is the one that was there; past the
-furthest tick it plays time on with no inputs (the track reaches a quarter
-past the furthest tick, and at least five seconds). What was recorded after
+furthest tick it plays time on with no inputs (the track covers at least five seconds or the
+authored `hosts.codapple.durationSeconds`, whichever is longer. Paused
+or behind, it also allows seeking beyond the recorded ticks). What was recorded after
 the tick on show is kept, and plays again, until something is done to the
 figure at an earlier tick: then the later recording is gone, like an edit
 after an undo. A pending absolute alarm is shown as asleep until its tick. At

@@ -4,6 +4,12 @@
 /** dapple's fixed tick rate. */
 export const TICKS_PER_SECOND = 60;
 
+/** An authored viewing range is a minimum, never a playback limit. */
+export function timelineTicks(seconds: unknown): number {
+  const ticks = typeof seconds === "number" ? Math.ceil(seconds * TICKS_PER_SECOND) : 0;
+  return Math.max(5 * TICKS_PER_SECOND, Number.isSafeInteger(ticks) ? ticks : 0);
+}
+
 /** Whole seconds of `ticks` as m:ss, or h:mm:ss from an hour on. */
 export function clockReading(ticks: number): string {
   const seconds = Math.floor(Math.max(0, ticks) / TICKS_PER_SECOND);
