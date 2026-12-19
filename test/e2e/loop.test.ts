@@ -67,6 +67,13 @@ test("paint, point and type; the mock agent answers; the drawing updates", async
   const firstVersion = await page.evaluate(() => (window as unknown as { codapple: { model: () => { work: { figure: { version: string } } } } }).codapple.model().work.figure.version);
   const point = tool({ mode: "mark", shape: "point" });
   assert.equal(await page.locator(point + ".on").count(), 1);
+  // Neither an error lying over the sheet nor the gutter around it is drawing space.
+  await page.locator(".stage").evaluate(el => el.insertAdjacentHTML("beforeend", '<details class="figure-error"><summary>Build error</summary>Details</details>'));
+  await page.locator(".figure-error summary").click();
+  assert.equal(await page.locator(".figure-error[open]").count(), 1);
+  await page.locator(".figure-error").evaluate(el => el.remove());
+  await page.locator(".stage").click({ position: { x: 1, y: 1 } });
+  assert.equal(await page.locator(".composer .chip").count(), 0);
   const steps: Step[] = [
     { clickOn: tool({ mode: "paint", layer: "land", erase: false }) },
     { drag: [[300, 300], [500, 260], [640, 420], [400, 580], [300, 300]] },

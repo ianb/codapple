@@ -200,13 +200,16 @@ function Stage({ m, d, shownMarks }: { m: Model; d: D; shownMarks: Shown[] }): J
   const handDown = useRef<[number, number] | null>(null);
   const pointer = (phase: "down" | "move" | "up") => (e: PointerEvent) => {
     const target = e.target as Element;
+    if (target.closest(".figure-error, input, button, select, label, a")) return;
+    if (phase === "down" && tool.mode !== "pan" && e.button !== 1) {
+      const sheet = ref.current!.querySelector(".sheet")!.getBoundingClientRect();
+      if (e.clientX < sheet.left || e.clientX >= sheet.right || e.clientY < sheet.top || e.clientY >= sheet.bottom) return;
+    }
     // Keep the insertion point while placing a mark.
     if (phase === "down" && (tool.mode === "mark" || tool.mode === "paint") && document.activeElement?.matches(".seg-text")) e.preventDefault();
     const hand = tool.mode === "pan" && e.button !== 1;
     // A declared drag belongs to the figure. Middle drag still moves the sheet.
     if (hand && target.closest(".dapple-stage") && (accepts?.pointer?.includes("drag") || accepts?.pinch)) return;
-    // The hand leaves the drawing's own controls to them.
-    if (hand && phase === "down" && (e.target as Element).closest?.(".figure-host input, .figure-host button, .figure-host select, .figure-host label, .figure-host a") != null) return;
     // Capturing would take the click from the drawing: the hand captures only once it drags (other tools at once).
     if (phase === "down" && !hand) (e.currentTarget as Element).setPointerCapture(e.pointerId);
     if (phase === "down" && hand) handDown.current = [e.clientX, e.clientY];
