@@ -20,7 +20,7 @@ import type { Commit } from "../../shared/protocol.js";
 import { ModelMenu } from "../model-menu.js";
 import { FigureHost } from "./figure-host.js";
 import type { StartSpec } from "./figure-host.js";
-import { playingNow } from "./live.js";
+import { markPosition } from "./live.js";
 import { ParamsPanel } from "./params-panel.js";
 import type { FigureState } from "../../shared/protocol.js";
 import { paste, preview } from "../paste.js";
@@ -181,9 +181,11 @@ function startSpec(m: Model, figure: FigureState): StartSpec | null {
   }
   const msg = startMessage(m, start);
   if (msg === undefined) return null;
-  const { inputs, ...recipe } = replayRecipe(msg.figure);
+  const point = msg.marks.find((k) => k.id === start.mark);
+  const { inputs, ...recipe } = replayRecipe(msg.figure, point?.tick);
+  if (!inputs && point?.params) recipe.params = { ...recipe.params, ...point.params };
   // It is the preset it names only while the figure still has that preset, with the same recipe.
-  const named = msg.figure.preset === undefined ? undefined : figure.manifest?.moments?.[msg.figure.preset];
+  const named = point || msg.figure.preset === undefined ? undefined : figure.manifest?.moments?.[msg.figure.preset];
   const preset = named !== undefined && (named.seed ?? 42) === recipe.seed && (named.at ?? recipe.at) === recipe.at ? (msg.figure.preset ?? null) : null;
   return { key: "that message's state", preset, recipe, inputsUrl: inputs === undefined ? null : at(`/${inputs}`) };
 }
@@ -235,8 +237,8 @@ function Stage({ m, d, shownMarks }: { m: Model; d: D; shownMarks: Shown[] }): J
       handDown.current = null;
     }
     const [x, y] = toStage(e);
-    // A mark begun while the figure plays keeps the tick it was begun at.
-    const playing = phase === "down" && !hand ? playingNow() : null;
+    // Keep the gesture tick even when paused. The person can step before sending.
+    const playing = phase === "down" && !hand ? markPosition() : null;
     d({ type: "pointer", phase, x, y, t: now(), button: e.button, shift: e.shiftKey, ...(playing === null ? {} : { playing }) });
   };
   useEffect(() => {
@@ -516,7 +518,7 @@ function AgentBody({ msg, focus, d, numbers, hover }: { msg: MessageEntry; focus
     if ("text" in p) run.push(...statePieces(p.text));
     else if ("mark" in p) {
       const mark = msg.marks.find((k) => k.id === p.mark);
-      run.push({ chip: `<span class="chip ${focus ? "lit" : ""} ${hover === p.mark ? "hot" : ""}" data-chip-mark="${escapeHtml(p.mark)}" title="${escapeHtml(mark?.shape.kind ?? "")}">${numbers.get(p.mark) ?? ""} ${escapeHtml(chipName(mark?.shape))}</span>` });
+      run.push({ chip: `<span class="chip ${focus ? "lit" : ""} ${hover === p.mark ? "hot" : ""}" role="button" tabindex="0" data-chip-mark="${escapeHtml(p.mark)}" title="${escapeHtml(mark?.shape.kind ?? "")}">${numbers.get(p.mark) ?? ""} ${escapeHtml(chipName(mark?.shape))}</span>` });
     } else run.push({ chip: `<span class="chip span-end" title="the words before this were said while drawing it">/${numbers.get(p.end) ?? ""}</span>` });
   }
   const chipOf = (e: Event): string | null => ((e.target as HTMLElement).closest?.("[data-chip-mark]") as HTMLElement | null)?.dataset["chipMark"] ?? null;
@@ -539,7 +541,14 @@ function AgentBody({ msg, focus, d, numbers, hover }: { msg: MessageEntry; focus
             onKeyDown={(e) => {
               // A state link is a button: Enter or space presses it (and neither sends the message nor plays time).
               const state = stateOf(e);
-              if (state === null || (e.key !== "Enter" && e.key !== " ") || e.repeat) return;
+              if ((e.key !== "Enter" && e.key !== " ") || e.repeat) return;
+              if (state === null) {
+                if (chipOf(e) !== null) {
+                  e.preventDefault();
+                  (e.target as HTMLElement).click();
+                }
+                return;
+              }
               e.preventDefault();
               d({ type: "start", start: { state } });
             }}
@@ -568,7 +577,41 @@ function chipText(n: number | undefined, mark: Mark | undefined, msg: Pick<Messa
   return `${n ?? ""} ${chipName(mark?.shape)}${tick}`;
 }
 
-function MessageView({ msg, focus, d, numbers, hover, shown, decl }: { msg: MessageEntry; focus: boolean; d: D; numbers: ReadonlyMap<string, number>; hover: string | null; shown: boolean; decl: Record<string, { label?: string; default?: unknown }> | undefined }): JSX.Element {
+// A reply can repeat a point with a new ID and no timestamp. Offer the
+// original recording only for a unique coordinate match in earlier messages.
+function markOffer(messages: readonly MessageEntry[], id: string | null | undefined, d: D) {
+  if (!id) return null;
+  const index = messages.findIndex(m => m.marks.some(k => k.id === id));
+  const msg = messages[index];
+  const clicked = msg?.marks.find(k => k.id === id);
+  if (!msg || !clicked || clicked.shape.kind === "image") return null;
+  let source = msg;
+  let mark = clicked;
+  if (msg.by === "agent") {
+    const shape = clicked.shape;
+    if (shape.kind !== "point") return null;
+    const matches = messages.slice(0, index).flatMap(message => message.by !== "person" ? [] :
+      message.marks.flatMap(k => k.shape.kind === "point" && k.shape.at[0] === shape.at[0] &&
+        k.shape.at[1] === shape.at[1] && (clicked.tick === undefined || k.tick === clicked.tick)
+        ? [{ message, mark: k }] : []));
+    if (matches.length !== 1) return null;
+    source = matches[0]!.message;
+    mark = matches[0]!.mark;
+  }
+  const f = source.figure;
+  if (!f || f.tick === undefined || f.replay.tooLarge !== undefined) return null;
+  const tick = mark.tick ?? f.tick;
+  if (tick > f.tick) return null;
+  const start = mark.tick === undefined || tick === f.tick ? { message: source.id } : { message: source.id, mark: mark.id };
+  const label = source !== msg ? "Matching point" : mark.tick === undefined ? "Message" : "Mark";
+  const approx = f.replay.dropped || tick === 0 || (tick === f.tick && !f.replay.exact);
+  return { id: msg.id, button: <button class="figure-tag mark-return" title="Replay recorded inputs on the current drawing and pause" onClick={() => {
+    d({ type: "showMark", mark: id, shape: clicked.shape });
+    d({ type: "start", start });
+  }}>↶ {label} · {approx ? "near " : ""}tick {tick}</button> };
+}
+
+function MessageView({ offer, msg, focus, d, numbers, hover, shown, decl }: { offer: JSX.Element | null; msg: MessageEntry; focus: boolean; d: D; numbers: ReadonlyMap<string, number>; hover: string | null; shown: boolean; decl: Record<string, { label?: string; default?: unknown }> | undefined }): JSX.Element {
   const marked = msg.marks.length > 0;
   return (
     <div class={`message by-${msg.by}`} data-message={msg.id} onMouseEnter={marked && focus ? () => d({ type: "hoverMessage", message: msg.id }) : undefined} onMouseLeave={marked && focus ? () => d({ type: "hoverMessage", message: null }) : undefined}>
@@ -608,7 +651,7 @@ function MessageView({ msg, focus, d, numbers, hover, shown, decl }: { msg: Mess
           if ("mark" in p) {
             const mark = msg.marks.find((k) => k.id === p.mark);
             return (
-              <span key={i} class={`chip ${focus ? "lit" : ""} ${hover === p.mark ? "hot" : ""}`} title={mark?.tick === undefined ? mark?.shape.kind : `${mark.shape.kind}, made at tick ${mark.tick}`} onClick={() => mark !== undefined && d({ type: "showMark", mark: p.mark, shape: mark.shape })} onMouseEnter={() => d({ type: "hoverMark", mark: p.mark })} onMouseLeave={() => d({ type: "hoverMark", mark: null })}>
+              <span key={i} role="button" tabIndex={0} onKeyDown={e => { if (!e.repeat && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); e.currentTarget.click(); } }} class={`chip ${focus ? "lit" : ""} ${hover === p.mark ? "hot" : ""}`} title={mark?.tick === undefined ? mark?.shape.kind : `${mark.shape.kind}, made at tick ${mark.tick}`} onClick={() => mark !== undefined && d({ type: "showMark", mark: p.mark, shape: mark.shape })} onMouseEnter={() => d({ type: "hoverMark", mark: p.mark })} onMouseLeave={() => d({ type: "hoverMark", mark: null })}>
                 {chipText(numbers.get(p.mark), mark, msg)}
               </span>
             );
@@ -623,6 +666,7 @@ function MessageView({ msg, focus, d, numbers, hover, shown, decl }: { msg: Mess
         })}
       </div>
       )}
+      {offer}
     </div>
   );
 }
@@ -758,10 +802,11 @@ function ChatView({ t, d, m, breaks }: { t: Thread | undefined; d: D; m: Model; 
   const hover = m.hoverMark;
   if (t === undefined) return <div class="empty">Say what you want to make, or paint and point as you talk. The agent draws only what you describe.</div>;
   const chatNumbers = markNumbers(t.messages);
+  const offer = m.past === null ? markOffer(t.messages, m.selectedMark, d) : null;
   const latest = latestExchange(t.messages);
   const decl = m.work?.figure.manifest?.accepts?.params;
   const items = [
-    ...t.messages.map((msg) => ({ at: msg.at, el: <MessageView key={msg.id} msg={msg} focus={true} d={d} numbers={chatNumbers} hover={hover} shown={marksShown(m, msg, latest)} decl={decl} /> })),
+    ...t.messages.map((msg) => ({ at: msg.at, el: <MessageView offer={offer?.id === msg.id ? offer.button : null} key={msg.id} msg={msg} focus={true} d={d} numbers={chatNumbers} hover={hover} shown={marksShown(m, msg, latest)} decl={decl} /> })),
     // A break only where it divides the conversation: one before any message says nothing.
     ...breaks.filter((b) => b.at > t.messages[0]!.at).map((b) => ({ at: b.at, el: <AgentBreak key={`agent-${b.at}`} e={b} /> })),
     ...t.states.filter((s) => s.note !== undefined).map((s) => ({ at: s.at, el: <div key={`${s.at}-${s.action}`} class="state-note">{s.by === "agent" ? "agent" : "you"} · {s.action}: {s.note}</div> })),

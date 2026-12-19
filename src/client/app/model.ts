@@ -22,9 +22,9 @@ export type View = { x: number; y: number; scale: number };
 
 /** Where the live figure starts instead of its first image: a preset (a manifest moment), or the state a message was sent on. */
 /** `state`: the query of a state link in an agent's reply (shared/state-link.ts), resolved against the figure as it is now. */
-export type Start = { preset: string } | { message: string } | { state: string };
+export type Start = { preset: string } | { message: string; mark?: string } | { state: string };
 
-/** The figure's tick and params when a mark's gesture began, while it was playing (live.ts `playingNow`). */
+/** The figure's tick and params when a mark's gesture began, including paused gestures (live.ts `markPosition`). */
 export type Playing = { tick: number; params: ParamValues };
 
 /** A composer segment: words being typed, a mark placed while composing, or the end of a mark's span (from talking). */
@@ -92,6 +92,7 @@ export type Model = {
   view: View;
   /** A mark lit up for a moment after its chip was clicked. */
   flashMark: string | null;
+  selectedMark?: string | null;
   /** The stage's size in screen px, reported by the view; the view is fitted to it until the person pans or zooms. */
   stage: { width: number; height: number } | null;
   fitted: boolean;

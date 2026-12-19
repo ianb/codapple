@@ -296,12 +296,39 @@ test("a message keeps the figure's state and its inputs; the tag returns to it; 
   assert.deepEqual({ ticks: then.ticks, taps: then.taps }, { ticks: mark.tick, taps: 0 });
   assert.ok(then.x < seen.x);
 
+  await page.locator(".chat .message.by-person").nth(1).locator(".chip").click();
+  const back = page.locator(".mark-return");
+  await back.waitFor();
+  assert.equal((await live(page)).tick, now.tick);
+  await back.click();
+  await until(page, `f.tick === ${mark.tick} && f.paused && f.params.winds === false`);
+  // The summary is published after a handled input. This must be the first tap.
+  await drive(page, [{ clickOn: tool({ mode: "pan" }) }, { waitFor: ".stage.use .dapple-canvas" }, { click: [300, 100] }]);
+  await page.locator(".figure-controls output").filter({ hasText: '"taps":1' }).waitFor({timeout:5000});
+  assert.equal((await summary(page)).x, then.x);
+
   // The first message's tag brings the figure back to its state, live.
   await page.locator(".chat .message.by-person .figure-tag").first().click();
   await until(page, "f.tick === 60 && f.paused && f.params.winds === true && f.preset === 'Windy night'");
   // The second's: the replay of a state with an input made while paused, one tick on.
   await page.locator(".chat .message.by-person .figure-tag").nth(1).click();
   await until(page, `f.tick === ${now.tick + 1} && f.paused && f.params.winds === false && f.preset === null`);
+  // The reply refers to an earlier point across an intervening message.
+  await drive(page, [{ clickOn: "[data-segment='0']" }, { type: "which moment?" }, { key: "Enter" }]);
+  await page.locator(".chat .message.by-person").nth(2).waitFor();
+  // An agent may have repeated just the point, with a new ID and no tick.
+  execFileSync(process.execPath, [CLI, "say", "Over here {point 300,200}", "--thread", "chat"], { cwd: dir });
+  await page.locator(".chat .message.by-agent .chip").last().click({timeout:5000});
+  await back.filter({hasText: "Matching point"}).click({timeout:5000});
+  await until(page, `f.tick === ${mark.tick} && f.paused && f.params.winds === false`);
+  // Mark while paused, then step forward before sending.
+  await drive(page, [{ clickOn: tool({ mode: "mark", shape: "point" }) }, { click: [250, 150] }]);
+  await page.getByRole("button", { name: "Next frame" }).click();
+  await until(page, `f.tick === ${mark.tick + 1} && f.paused`);
+  await drive(page, [{ clickOn: "[data-segment='0']" }, { type: "before the step" }, { key: "Enter" }]);
+  await page.locator(".chat .message.by-person").nth(3).locator(".chip").click({ timeout: 5000 });
+  await back.click({ timeout: 5000 });
+  await until(page, `f.tick === ${mark.tick} && f.paused`);
   // The agent's view of the work lists the parameters and presets.
   const read = execFileSync(process.execPath, [CLI, "read"], { cwd: dir, encoding: "utf8" });
   assert.match(read, /speed: number 0\.\.5 step 1, default 1, labelled "Speed" \(How far the dot moves each tick\); the person sets it in the sidebar/);

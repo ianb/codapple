@@ -97,7 +97,7 @@ function addMarkTo(m: Model, shape: Shape, t: number, end?: number, playing?: Pl
   // A point is a moment (when it was let go), not a span; strokes, paths and arrows last from press to release.
   const moment = shape.kind === "point" && end !== undefined ? end : t;
   const until = shape.kind === "point" ? undefined : end;
-  // Made while the figure played: the tick and params it was at when the gesture began.
+  // The tick and params it was at when the gesture began.
   const at = playing === undefined ? {} : { tick: playing.tick, params: playing.params };
   const mark: Mark = { id, shape, ...at, ...(r !== null ? { t: Math.max(0, moment - r.startedAt), ...(until === undefined ? {} : { end: Math.max(0, until - r.startedAt) }) } : {}) };
   if (c.recording !== null) return [{ ...m2, composer: { ...c, marks: [...c.marks, mark] } }, []];
@@ -330,7 +330,7 @@ export function update(m: Model, msg: Msg): Result {
       // A state that includes a view (a preset's \`view\` param, the view a message was sent from, a link's view) brings the editor's view there.
       const view = linked?.state?.view !== undefined ? viewFromParam(linked.state.view) : startView(m, msg.start);
       // What the person asks for now replaces a start still waiting for its build.
-      return [{ ...m, start: msg.start, pendingStart: null, startGen: m.startGen + 1, ...(view === null ? {} : { view: clampView(m, view), fitted: false }) }, []];
+      return [{ ...m, start: msg.start, selectedMark: null, pendingStart: null, startGen: m.startGen + 1, ...(view === null ? {} : { view: clampView(m, view), fitted: false }) }, []];
     }
     case "figureRun":
       return [{ ...m, figureRun: { version: msg.version, ok: msg.ok, ...(msg.error === undefined ? {} : { error: msg.error }) } }, []];
@@ -346,7 +346,7 @@ export function update(m: Model, msg: Msg): Result {
     case "showMark": {
       if (msg.shape.kind === "image") return [m, []];
       // Pan so the mark sits near the middle (the zoom stays), and light it for a moment.
-      const lit = { ...m, flashMark: msg.mark, hoverMark: null };
+      const lit = { ...m, flashMark: msg.mark, selectedMark: m.selectedMark === msg.mark ? null : msg.mark, hoverMark: null };
       if (m.stage === null) return [lit, [{ type: "later", ms: 1600, msg: { type: "flashEnd", mark: msg.mark } }]];
       const [cx, cy] = shapeCenter(msg.shape);
       const s = m.view.scale;

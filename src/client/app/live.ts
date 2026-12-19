@@ -87,10 +87,10 @@ export function figureNow(): PostFigure | null {
   };
 }
 
-/** For a mark being made: the tick and params now, when the figure has time and is playing (paused, the message's state covers every mark). */
-export function playingNow(): { tick: number; params: ParamValues } | null {
+/** For a mark being made: the tick and params now, even while paused. */
+export function markPosition(): { tick: number; params: ParamValues } | null {
   const live = current;
-  if (live === null || !live.timed || live.handle.paused || live.handle.seed === undefined) return null;
+  if (live === null || !live.timed || live.handle.seed === undefined) return null;
   return { tick: live.handle.tick, params: ownParams(live.handle.params) };
 }
 

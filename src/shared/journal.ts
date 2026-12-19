@@ -72,7 +72,7 @@ export type Mark = {
   shape: Shape;
   t?: number;
   end?: number;
-  /** Made while the figure was playing: the tick it was at when the gesture began. */
+  /** The tick it was at when the gesture began. */
   tick?: number;
   /** With `tick`: the param values then, when they differ from the message's. */
   params?: ParamValues;
