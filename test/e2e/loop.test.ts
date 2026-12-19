@@ -359,3 +359,35 @@ test("network retry replaces the busy moon until activity resumes", async () => 
   await page.locator(".network-wait").waitFor({ state: "detached", timeout: 3000 });
   assert.match(await page.title(), /^[🌑🌒🌓🌔🌕🌖🌗🌘]/u);
 });
+
+test("blank space after a paragraph keeps typing and new points on that line", async (t) => {
+  const page = await opened.page.context().newPage();
+  t.after(() => page.close());
+  await page.goto(served.url);
+  await settled(page);
+  const text = page.locator(".composer .seg-text");
+  await page.click(tool({ mode: "mark", shape: "point" }));
+  const point = () => drive(page, [{ click: [310, 325] }]);
+  await text.last().click();
+  for (const phrase of ["knees", "glow", "shimmering?", "ear and hair"]) {
+    await point();
+    await page.keyboard.type(phrase);
+    if (phrase === "glow" || phrase === "shimmering?") {
+      await page.keyboard.press("Shift+Enter");
+      await page.keyboard.press("Shift+Enter");
+    }
+  }
+  const last = await text.last().textContent();
+  assert.equal(last?.trim(), "ear and hair");
+  const click = await text.nth(3).evaluate(el => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const rect = range.getClientRects()[0]!;
+    return { x: el.parentElement!.getBoundingClientRect().right - 18, y: rect.top + rect.height / 2 };
+  });
+  await page.mouse.click(click.x, click.y);
+  await page.keyboard.type(" yes");
+  assert.equal((await text.allTextContents())[3], " shimmering? yes\n\n");
+  await point();
+  assert.deepEqual((await text.allTextContents()).slice(-3), [" shimmering? yes", " \n\n", last]);
+});

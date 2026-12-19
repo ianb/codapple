@@ -682,11 +682,42 @@ function References({ marks, numbers }: { marks: readonly Mark[]; numbers: Reado
   ))}</div>;
 }
 
+// Marks split the composer into inline editors. Blank space belongs to
+// the nearest line fragment, even when that fragment wraps or ends in a newline.
+function focusLine(box: HTMLElement, x: number, y: number): number | undefined {
+  let best: { el: HTMLElement; rect: DOMRect; dx: number; dy: number } | undefined;
+  for (const el of box.querySelectorAll<HTMLElement>(".seg-text")) {
+    for (const rect of el.getClientRects()) {
+      const dx = Math.max(0, rect.left - x, x - rect.right);
+      const dy = Math.max(0, rect.top - y, y - rect.bottom);
+      if (!best || dy < best.dy || (dy === best.dy && dx < best.dx)) best = { el, rect, dx, dy };
+    }
+  }
+  if (!best) return;
+  const { el, rect } = best;
+  // Hit-test just inside the text, where the browser can resolve a caret.
+  const inset = Math.min(0.5, rect.width / 2);
+  const px = Math.max(rect.left + inset, Math.min(x, rect.right - inset));
+  const py = rect.top + rect.height / 2;
+  const pos = document.caretPositionFromPoint?.(px, py);
+  const range = pos ? null : document.caretRangeFromPoint?.(px, py);
+  const node = pos?.offsetNode ?? range?.startContainer;
+  el.focus();
+  if (node && el.contains(node)) {
+    getSelection()?.collapse(node, pos?.offset ?? range!.startOffset);
+  } else {
+    const edge = document.createRange();
+    edge.selectNodeContents(el);
+    edge.collapse(x <= rect.left);
+    getSelection()?.collapse(edge.startContainer, edge.startOffset);
+  }
+  return Number(el.dataset["segment"]);
+}
+
 function Composer({ m, d }: { m: Model; d: D }): JSX.Element {
   const c = m.composer;
   const rec = c.recording;
   const numbers = composerMarkNumbers(m, m.work === null ? 0 : markNumbers(conversation(m.work.entries).messages).size);
-  const lastText = c.segments.length - 1;
   // The caret's place goes in the model, so a mark made next lands there (and a replay knows where it went).
   const caretAt = (index: number): void => {
     const caret = liveCaret();
@@ -697,7 +728,11 @@ function Composer({ m, d }: { m: Model; d: D }): JSX.Element {
   return (
     <div class="composer">
       <References marks={c.marks} numbers={numbers} />
-      <div class="segments" onClick={(e) => e.target === e.currentTarget && document.querySelector<HTMLElement>(`[data-segment="${lastText}"]`)?.focus()}>
+      <div class="segments" onClick={(e) => {
+        if (e.target !== e.currentTarget) return;
+        const index = focusLine(e.currentTarget, e.clientX, e.clientY);
+        if (index !== undefined) caretAt(index);
+      }}>
         {c.segments.map((s: Segment, i) =>
           "text" in s ? (
             <span
