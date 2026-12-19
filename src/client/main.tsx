@@ -70,7 +70,7 @@ function withFigure(post: PostMessage, m: Model): PostMessage {
   return { ...post, marks, figure };
 }
 
-function run(e: Effect, dispatch: Dispatch<Msg>, model: () => Model): void {
+function run(e: Effect, dispatch: Dispatch<Msg>, model: () => Model, flushView: () => void): void {
   switch (e.type) {
     case "http": {
       // A message goes with the state of the figure it was sent on, read now (not when the queue reaches it).
@@ -112,28 +112,29 @@ function run(e: Effect, dispatch: Dispatch<Msg>, model: () => Model): void {
       void fetch(at("/api/dev/answer"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: e.id, data }) });
       return;
     }
-    case "focusComposer":
-      requestAnimationFrame(() => {
-        // At the model's caret, or the end of the last text.
-        const caret = model().composer.caret;
-        const segs = document.querySelectorAll<HTMLElement>("[data-segment]");
-        const target = (caret === null ? undefined : document.querySelector<HTMLElement>(`[data-segment="${caret.index}"]`)) ?? segs[segs.length - 1];
-        if (target === undefined) return;
-        target.focus();
-        const range = document.createRange();
-        const node = target.firstChild;
-        if (caret !== null && node !== null && node.nodeType === Node.TEXT_NODE && Number(target.dataset["segment"]) === caret.index) {
-          range.setStart(node, Math.min(caret.offset, node.textContent?.length ?? 0));
-          range.collapse(true);
-        } else {
-          range.selectNodeContents(target);
-          range.collapse(false);
-        }
-        const sel = getSelection();
-        sel?.removeAllRanges();
-        sel?.addRange(range);
-      });
+    case "focusComposer": {
+      // Inserting a mark replaces the text spans. Restore the caret before typing can resume.
+      flushView();
+      // At the model's caret, or the end of the last text.
+      const caret = model().composer.caret;
+      const segs = document.querySelectorAll<HTMLElement>("[data-segment]");
+      const target = (caret === null ? undefined : document.querySelector<HTMLElement>(`[data-segment="${caret.index}"]`)) ?? segs[segs.length - 1];
+      if (target === undefined) return;
+      target.focus();
+      const range = document.createRange();
+      const node = target.firstChild;
+      if (caret !== null && node !== null && node.nodeType === Node.TEXT_NODE && Number(target.dataset["segment"]) === caret.index) {
+        range.setStart(node, Math.min(caret.offset, node.textContent?.length ?? 0));
+        range.collapse(true);
+      } else {
+        range.selectNodeContents(target);
+        range.collapse(false);
+      }
+      const sel = getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
       return;
+    }
     case "later":
       setTimeout(() => dispatch(e.msg), e.ms);
       return;

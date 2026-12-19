@@ -38,6 +38,7 @@ function ready(): Model {
 function plain(): Model {
   return { ...ready(), fitted: false, view: { scale: 1, x: 0, y: 0 } };
 }
+const paintLand: Msg = { type: "tool", tool: { mode: "paint", layer: "land", erase: false } };
 const ptr = (phase: "down" | "move" | "up", x: number, y: number, t: number): Msg => ({ type: "pointer", phase, x, y, t });
 const http = (fx: Effect[]) => fx.filter((e): e is Extract<Effect, { type: "http" }> => e.type === "http");
 
@@ -45,6 +46,7 @@ test("hello loads the work and fits the view", () => {
   const m = ready();
   assert.equal(m.connection, "live");
   assert.equal(m.kind?.id, "map");
+  assert.deepEqual(m.tool, { mode: "mark", shape: "point" });
   assert.equal(m.build, "b1");
   assert.ok(m.view.scale > 0 && m.view.scale <= 2);
   // The sheet is centered in the stage.
@@ -52,7 +54,7 @@ test("hello loads the work and fits the view", () => {
 });
 
 test("a stroke is a paint mark in the message being written, at the caret; nothing is saved or sent", () => {
-  const { m, fx } = fold(plain(), [{ type: "composeText", index: 0, text: "mountains" }, ptr("down", 10, 10, 100), ptr("move", 30, 30, 110), ptr("move", 31, 30, 115), ptr("up", 50, 50, 120)]);
+  const { m, fx } = fold(plain(), [paintLand, { type: "composeText", index: 0, text: "mountains" }, ptr("down", 10, 10, 100), ptr("move", 30, 30, 110), ptr("move", 31, 30, 115), ptr("up", 50, 50, 120)]);
   assert.equal(m.gesture, null);
   // The 1px step is dropped; up adds no point; the land brush is 60.
   assert.deepEqual(m.composer.marks, [{ id: "k-s-1", shape: { kind: "paint", layer: "land", size: 60, points: [[10, 10], [30, 30]] } }]);
@@ -72,7 +74,7 @@ test("erase and layer/size choices shape the stroke", () => {
 });
 
 test("send posts the strokes with the message", () => {
-  const a = fold(plain(), [ptr("down", 1, 1, 0), ptr("move", 20, 20, 1), ptr("up", 20, 20, 2), { type: "send" }]);
+  const a = fold(plain(), [paintLand, ptr("down", 1, 1, 0), ptr("move", 20, 20, 1), ptr("up", 20, 20, 2), { type: "send" }]);
   const posts = http(a.fx);
   assert.deepEqual(posts.map((e) => e.path), ["/api/message"]);
   const body = posts[0]!.body as { parts: unknown[]; marks: { shape: { kind: string } }[] };
@@ -91,7 +93,7 @@ test("a failed message goes back in the composer", () => {
 
 test("undo takes the newest stroke or mark out of the message; redo puts it back while nothing else changed", () => {
   const stroke = (t: number): Msg[] => [ptr("down", 1, 1, t), ptr("move", 20, 20, t + 1), ptr("up", 20, 20, t + 2)];
-  const a = fold(plain(), [...stroke(0), markTool("point"), ptr("down", 5, 5, 10), ptr("up", 5, 5, 11), { type: "tool", tool: { mode: "paint", layer: "land", erase: false } }, ...stroke(100)]);
+  const a = fold(plain(), [paintLand, ...stroke(0), markTool("point"), ptr("down", 5, 5, 10), ptr("up", 5, 5, 11), { type: "tool", tool: { mode: "paint", layer: "land", erase: false } }, ...stroke(100)]);
   assert.deepEqual(a.m.composer.marks.map((k) => k.shape.kind), ["paint", "point", "paint"]);
   const u = fold(a.m, [{ type: "undo" }, { type: "undo" }]);
   assert.deepEqual(u.m.composer.marks.map((k) => k.shape.kind), ["paint"]);
@@ -244,7 +246,7 @@ test("voice: while talking a label or pan tool points; a paint tool keeps painti
     const b = fold(a.m, [ptr("down", 50, 60, 1500), ptr("up", 50, 60, 1510)]);
     assert.deepEqual(b.m.composer.marks.map((k) => k.shape.kind), ["point"]);
   }
-  const p = fold(plain(), [{ type: "voiceStart", t: 1000 }]);
+  const p = fold(plain(), [paintLand, { type: "voiceStart", t: 1000 }]);
   assert.equal(p.m.tool.mode, "paint");
   assert.equal(p.m.composer.recording!.toolBefore, undefined);
 });
@@ -268,7 +270,7 @@ function transcribedWith(m: Model, words: typeof said): Run {
 
 test("voice: a stroke painted while talking is a mark spanning the words said as it was drawn", () => {
   // Talking starts at 1000; the stroke runs 1850..2850, so over "wider down to the" (900..1800 after the start).
-  const a = fold(plain(), [{ type: "voiceStart", t: 1000 }, ptr("down", 10, 10, 1850), ptr("move", 40, 10, 2400), ptr("up", 80, 10, 2850)]);
+  const a = fold(plain(), [paintLand, { type: "voiceStart", t: 1000 }, ptr("down", 10, 10, 1850), ptr("move", 40, 10, 2400), ptr("up", 80, 10, 2850)]);
   assert.deepEqual(a.m.composer.marks, [{ id: "k-s-1", shape: { kind: "paint", layer: "land", size: 60, points: [[10, 10], [40, 10]] }, t: 850, end: 1850 }]);
   const { m } = transcribedWith(a.m, said);
   assert.deepEqual(m.composer.segments, [{ text: "make the river" }, { mark: "k-s-1" }, { text: " wider down to the" }, { end: "k-s-1" }, { text: " sea " }]);
@@ -296,9 +298,9 @@ test("voice: a dragged path spans words too; a quick dab is a mark alone", () =>
 });
 
 test("voice: undoing a stroke while talking takes its mark out; removing a mark chip takes its end", () => {
-  const a = fold(plain(), [{ type: "voiceStart", t: 1000 }, ptr("down", 10, 10, 1100), ptr("move", 60, 10, 1200), ptr("up", 90, 10, 1300), { type: "undo" }]);
+  const a = fold(plain(), [paintLand, { type: "voiceStart", t: 1000 }, ptr("down", 10, 10, 1100), ptr("move", 60, 10, 1200), ptr("up", 90, 10, 1300), { type: "undo" }]);
   assert.deepEqual(a.m.composer.marks, []);
-  const b = fold(plain(), [{ type: "voiceStart", t: 1000 }, ptr("down", 10, 10, 1400), ptr("move", 60, 10, 1600), ptr("up", 90, 10, 2300)]);
+  const b = fold(plain(), [paintLand, { type: "voiceStart", t: 1000 }, ptr("down", 10, 10, 1400), ptr("move", 60, 10, 1600), ptr("up", 90, 10, 2300)]);
   const { m } = transcribedWith(b.m, said);
   const id = m.composer.marks[0]!.id;
   assert.ok(m.composer.segments.some((s) => "end" in s));

@@ -200,6 +200,8 @@ function Stage({ m, d, shownMarks }: { m: Model; d: D; shownMarks: Shown[] }): J
   const handDown = useRef<[number, number] | null>(null);
   const pointer = (phase: "down" | "move" | "up") => (e: PointerEvent) => {
     const target = e.target as Element;
+    // Keep the insertion point while placing a mark.
+    if (phase === "down" && (tool.mode === "mark" || tool.mode === "paint") && document.activeElement?.matches(".seg-text")) e.preventDefault();
     const hand = tool.mode === "pan" && e.button !== 1;
     // A declared drag belongs to the figure. Middle drag still moves the sheet.
     if (hand && target.closest(".dapple-stage") && (accepts?.pointer?.includes("drag") || accepts?.pinch)) return;
@@ -385,7 +387,9 @@ function Toolbar({ m, d }: { m: Model; d: D }): JSX.Element {
   const kind = m.kind!;
   const t = m.tool;
   const btn = (tool: Tool, label: JSX.Element | string, title: string, extra = "") => (
-    <button class={`tool ${same(t, tool) ? "on" : ""} ${extra}`} title={title} data-tool={JSON.stringify(tool)} onClick={() => d({ type: "tool", tool })}>
+    <button class={`tool ${same(t, tool) ? "on" : ""} ${extra}`} title={title} data-tool={JSON.stringify(tool)}
+      onMouseDown={(e) => { if (document.activeElement?.matches(".seg-text")) e.preventDefault(); }}
+      onClick={() => d({ type: "tool", tool })}>
       {label}
     </button>
   );

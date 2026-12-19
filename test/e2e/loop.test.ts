@@ -65,17 +65,22 @@ test("paint, point and type; the mock agent answers; the drawing updates", async
   assert.equal(await page.locator(".dapple-toolbar").count(), 0);
   await page.locator(".figure-layer:not(.incoming) .dapple-svg svg").first().waitFor();
   const firstVersion = await page.evaluate(() => (window as unknown as { codapple: { model: () => { work: { figure: { version: string } } } } }).codapple.model().work.figure.version);
+  const point = tool({ mode: "mark", shape: "point" });
+  assert.equal(await page.locator(point + ".on").count(), 1);
   const steps: Step[] = [
+    { clickOn: tool({ mode: "paint", layer: "land", erase: false }) },
     { drag: [[300, 300], [500, 260], [640, 420], [400, 580], [300, 300]] },
-    { clickOn: tool({ mode: "mark", shape: "point" }) },
     { clickOn: "[data-segment='0']" },
     { type: "A castle " },
-    { click: [450, 420] },
-    { wait: 100 },
-    { type: "on the hill" },
-    { clickOn: "button.send" },
+    { clickOn: point },
   ];
   await drive(page, steps);
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-segment")), "0");
+  await drive(page, [
+    { click: [450, 420] },
+    { type: "on the hill" },
+    { clickOn: "button.send" },
+  ]);
   // The agent answers in the one conversation and finishes: no "working" badge, an agent message.
   await page.waitForFunction(() => document.querySelector(".chat .message.by-agent") !== null && document.querySelector(".chat .badge") === null, undefined, { timeout: 20000 });
   await page.locator(".figure-layer:not(.incoming, .stale) .dapple-svg text").filter({ hasText: "mock agent:" }).first().waitFor();

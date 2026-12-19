@@ -17,7 +17,7 @@ export type AppSpec<Model, Msg, Effect> = {
   model: Model;
   update: (m: Model, msg: Msg) => [Model, Effect[]];
   view: (m: Model, dispatch: Dispatch<Msg>) => ComponentChild;
-  run: (effect: Effect, dispatch: Dispatch<Msg>, model: () => Model) => void;
+  run: (effect: Effect, dispatch: Dispatch<Msg>, model: () => Model, flushView: () => void) => void;
   /** Called after each update with the new model (persistence). */
   after?: (m: Model) => void;
 };
@@ -53,6 +53,12 @@ export function startApp<Model, Msg, Effect>(spec: AppSpec<Model, Msg, Effect>):
     render(spec.view(model, dispatch), spec.root);
   };
 
+  // A DOM effect can require the new elements before the next input event.
+  const flushView = (): void => {
+    if (frame !== 0) cancelAnimationFrame(frame);
+    draw();
+  };
+
   const dispatch = (msg: Msg): void => {
     queue.push(msg);
     // An effect that dispatches synchronously waits its turn: msgs fold strictly in order.
@@ -73,7 +79,7 @@ export function startApp<Model, Msg, Effect>(spec: AppSpec<Model, Msg, Effect>):
         for (const e of effects) {
           record("effect", e);
           try {
-            spec.run(e, dispatch, () => model);
+            spec.run(e, dispatch, () => model, flushView);
           } catch (error) {
             record("error", { effect: e, message: String(error) });
           }

@@ -226,7 +226,7 @@ export function initModel(flags: Flags): Model {
     undo: [],
     redo: [],
     typing: false,
-    tool: { mode: "paint", layer: "land", erase: false },
+    tool: { mode: "mark", shape: "point" },
     sizes: {},
     gesture: null,
     hover: null,
