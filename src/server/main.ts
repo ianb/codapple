@@ -7,7 +7,7 @@
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
-import { createReadStream, existsSync, realpathSync, readFileSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
+import { readdirSync, createReadStream, existsSync, realpathSync, readFileSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
 import type { FSWatcher } from "node:fs";
 import { dirname, extname, join, normalize, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
@@ -501,6 +501,17 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
       return { ok: false, error: String(error) };
     }
   };
+  // Watch notifications can be lost. Capture the file identities *before* building
+  // so an edit racing the bundle stays visible to the next poll.
+  const affectsDrawing = (name: string): boolean => medium === "svg"
+    ? name === drawingFile("svg") || name === SVG_INFO
+    : name === FIGURE_FILE || name.endsWith("-tea.ts") || /\.(json|png|jpe?g|webp)$/i.test(name);
+  const sourceStamp = (): string => JSON.stringify(readdirSync(dir).filter(affectsDrawing).sort().map(name => {
+    const stat = statSync(join(dir, name), { throwIfNoEntry: false });
+    return [name, stat?.ino, stat?.size, stat?.mtimeMs, stat?.ctimeMs];
+  }));
+  let builtFrom = "";
+  let buildingFrom = "";
   let building: Promise<void> | null = null;
   let again = false;
   const rebuildFigure = async (): Promise<void> => {
@@ -512,7 +523,11 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
       do {
         again = false;
         const started = Date.now();
+        let stamp = "";
+        try { stamp = sourceStamp(); } catch (error) { log.warn("figure.stat-failed", { error: String(error) }); }
+        buildingFrom = stamp;
         const result = await buildDrawing(join(dir, drawingFile(medium)));
+        builtFrom = stamp;
         if (result.ok) {
           const version = result.version;
           figure = { version, ...(result.manifest && { manifest: result.manifest }), ...(result.presets && { presets: result.presets }) };
@@ -602,6 +617,9 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
     const entries = parseJournal(text.slice(0, end + 1));
     if (entries.length === 0) return;
     for (const e of entries) log.info("journal", summarize(e));
+    if (entries.some(e => e.type === "message" && e.by === "agent")) {
+      safely("figure.reply", () => checkDrawing("reply"));
+    }
     broadcast({ type: "entries", from: journalCount, entries });
     journalCount += entries.length;
     agent.onEntries(entries, readJournal(dir));
@@ -623,16 +641,31 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
   const watchers: FSWatcher[] = [
     watch(dir, (_event, name) => {
       if (name === JOURNAL_FILE) safely("watch", readNewEntries);
-      else if (name === SVG_INFO) safely("watch", pushInfo);
-      else if (name !== null && (medium === "svg" ? name === drawingFile("svg") : name === FIGURE_FILE || name.endsWith("-tea.ts") || /\.(json|png|jpe?g|webp)$/i.test(name))) {
-        if (name === MANIFEST) safely("watch", pushInfo);
+      else if (name !== null && affectsDrawing(name)) {
+        if (name === MANIFEST || name === SVG_INFO) safely("watch", pushInfo);
         clearTimeout(figureTimer);
-        figureTimer = setTimeout(() => void rebuildFigure(), 60);
+        figureTimer = setTimeout(() => {
+          figureTimer = undefined;
+          void rebuildFigure();
+        }, 60);
       }
     }),
   ];
-  // fs.watch can miss events; a slow poll is the backstop for the journal.
-  const poll = setInterval(() => safely("poll", readNewEntries), 1500);
+  const checkDrawing = (reason: "poll" | "hello" | "reply"): void => {
+    const changed = sourceStamp() !== (building ? buildingFrom : builtFrom);
+    if (changed || reason !== "poll") {
+      log.info("figure.check", { reason, changed, version: figure.version, building: !!building, clients: clients.size });
+    }
+    if (!changed) return;
+    clearTimeout(figureTimer);
+    figureTimer = undefined;
+    safely("figure.info", pushInfo);
+    void rebuildFigure();
+  };
+  const poll = setInterval(() => {
+    safely("poll", readNewEntries);
+    if (clients.size) safely("figure.poll", () => checkDrawing("poll"));
+  }, 1500);
 
   // --- requests --------------------------------------------------------------
   const workId = createHash("sha256").update(dir).digest("hex").slice(0, 12);
@@ -692,6 +725,7 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
     }
     if (method === "GET" && path === "/events") {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
+      safely("figure.hello", () => checkDrawing("hello"));
       safely("hello", readNewEntries); // so what the snapshot holds is not broadcast again
       res.write(`data: ${JSON.stringify({ type: "hello", build: client.build(), work: snapshot() } satisfies ServerEvent)}\n\n`);
       clients.add(res);

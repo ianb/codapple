@@ -2,12 +2,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { renameSync, cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { StateEntry, MessageEntry } from "../../src/shared/journal.js";
-import { readJournal, history, initStudio, initWork, readInfo } from "../../src/node/work.js";
-import { serveStudio } from "../../src/server/main.js";
+import { appendEntry, readJournal, history, initStudio, initWork, readInfo } from "../../src/node/work.js";
+import { serve, serveStudio } from "../../src/server/main.js";
 
 const studio = (): string => initStudio(mkdtempSync(join(tmpdir(), "studio-")), "Mine");
 const bin = new URL("../../bin/codapple.js", import.meta.url).pathname;
@@ -140,6 +140,27 @@ test("the studio survives agent status updates while a drawing awaits its genera
     assert.deepEqual(await paths(), ["pending", "ready"]);
   } finally {
     controller.abort();
+    await server.close();
+  }
+});
+
+test("an agent reply recovers a changed drawing even without a file notification or connected page", async () => {
+  const work = join(mkdtempSync(join(tmpdir(), "reply-refresh-")), "work");
+  initWork(work, { kind: "picture", medium: "svg", title: "Test", intention: "", width: 400, height: 300 });
+  const server = await serve({ work, port: 0, agent: "external", dev: false, quiet: true });
+  try {
+    const version = async () => (await (await fetch(server.url + "api/work")).json() as { figure: { version: string } }).figure.version;
+    const previous = await version();
+    // The watcher stays on the old directory. Only the journal poll can see this reply.
+    renameSync(work, work + "-old");
+    cpSync(work + "-old", work, { recursive: true });
+    writeFileSync(join(work, "drawing.svg"), '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300" viewBox="0 0 400 300"><circle r="12"/></svg>');
+    appendEntry(work, { type: "message", id: "reply", thread: "chat", by: "agent", parts: [{ text: "Added a circle." }], marks: [] });
+    const deadline = Date.now() + 8000;
+    while (await version() === previous && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 100));
+    assert.notEqual(await version(), previous);
+    assert.match(readFileSync(join(work, ".codapple/logs/server.jsonl"), "utf8"), /"event":"figure.check".*"reason":"reply".*"changed":true/);
+  } finally {
     await server.close();
   }
 });
