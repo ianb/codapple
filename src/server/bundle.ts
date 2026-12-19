@@ -6,7 +6,8 @@
 import { context } from "esbuild";
 import type { BuildContext, Plugin } from "esbuild";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { tsImport } from "tsx/esm/api";
+import { existsSync, statSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -88,11 +89,35 @@ export async function clientBundler(opts: { watch: boolean; onBuild: (build: str
 
 export type FigureBuild = { ok: true; code: string } | { ok: false; error: string };
 
+// The resolver captures Dapple's allowed helper imports at module load.
+// An editor can outlive changes to the linked checkout. A cache-busting
+// query on bundle.ts alone would still reuse its old transitive imports.
+const bundleUrl = import.meta.resolve("@ianb/dapple/bundle");
+const resolverFiles = ["bundle.ts", "../core/helper-modules.ts", "../headless/sketch-imports.ts"].map(path => new URL(path, bundleUrl));
+export function resolverStamp(): string {
+  return JSON.stringify(resolverFiles.map(file => {
+    const stat = statSync(file, { throwIfNoEntry: false });
+    return [stat?.ino, stat?.ctimeMs, stat?.size];
+  }));
+}
+
+let cached: { stamp: string; module: Promise<typeof import("@ianb/dapple/bundle")> } | undefined;
+async function resolver() {
+  const stamp = resolverStamp();
+  if (!cached || cached.stamp !== stamp) cached = { stamp, module: tsImport(bundleUrl, import.meta.url) };
+  const current = cached;
+  try { return await current.module; }
+  catch (error) {
+    if (cached === current) cached = undefined;
+    throw error;
+  }
+}
+
 /** Bundle the work's figure for the page (dapple's bundler: only the imports a figure may make). */
 export async function buildFigure(entry: string): Promise<FigureBuild> {
   if (!existsSync(entry)) return { ok: false, error: `no figure at ${entry}` };
   try {
-    const { bundleEntry } = await import("@ianb/dapple/bundle");
+    const { bundleEntry } = await resolver();
     return { ok: true, code: await bundleEntry(entry, { names: true }) };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };

@@ -38,7 +38,7 @@ import { listWorks, runStudio, template, touches } from "../node/studio.js";
 import { KINDS, kindOf } from "../shared/kinds.js";
 import type { Logger } from "./log.js";
 import { makeLogger } from "./log.js";
-import { buildFigure, clientBundler } from "./bundle.js";
+import { buildFigure, clientBundler, resolverStamp } from "./bundle.js";
 import { checkedMarks, deletePreset, keepFigureState, presetInputs, savePreset, siblingInputs } from "./moments.js";
 import { MANIFEST, lastSnapshot } from "../node/figure.js";
 import { svgProblem } from "../node/svg.js";
@@ -505,8 +505,8 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
   // so an edit racing the bundle stays visible to the next poll.
   const affectsDrawing = (name: string): boolean => medium === "svg"
     ? name === drawingFile("svg") || name === SVG_INFO
-    : name === FIGURE_FILE || name.endsWith("-tea.ts") || /\.(json|png|jpe?g|webp)$/i.test(name);
-  const sourceStamp = (): string => JSON.stringify(readdirSync(dir).filter(affectsDrawing).sort().map(name => {
+    : name === FIGURE_FILE || name.endsWith(".ts") || /\.(json|png|jpe?g|webp)$/i.test(name);
+  const sourceStamp = (): string => (medium === "svg" ? "" : resolverStamp()) + JSON.stringify(readdirSync(dir).filter(affectsDrawing).sort().map(name => {
     const stat = statSync(join(dir, name), { throwIfNoEntry: false });
     return [name, stat?.ino, stat?.size, stat?.mtimeMs, stat?.ctimeMs];
   }));

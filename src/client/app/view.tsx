@@ -856,7 +856,7 @@ function TopBar({ m, d }: { m: Model; d: D }): JSX.Element {
       <span class="title">{w.info.title}</span>
       <span class="kind">{m.kind?.title}</span>
       {/* The page's link to the server: said only when it is down (it reconnects by itself). */}
-      {m.connection === "live" && m.past === null && m.figureRun && m.work?.figure.version && !m.work.figure.error && m.figureRun.version !== m.work.figure.version && (
+      {m.connection === "live" && m.layersShown.render && m.past === null && m.figureRun && m.work?.figure.version && !m.work.figure.error && m.figureRun.version !== m.work.figure.version && (
         <span class="conn" role="status" title="The previous drawing is visible until the new version is ready">Updating drawing…</span>
       )}
       {m.connection !== "live" && <span class={`conn ${m.connection}`} title="The page lost its link to the codapple server (often a restart); it reconnects by itself">{m.connection === "lost" ? "reconnecting…" : "connecting…"}</span>}
