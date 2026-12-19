@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkSketchTypes, figureManifest, readManifest } from "@ianb/dapple/headless";
@@ -10,12 +11,29 @@ import { initWork, readInfo } from "../src/node/work.js";
 import { lastSnapshot, writeManifest } from "../src/node/figure.js";
 import { deletePreset, keepFigureState, presetInputs, savePreset, INPUTS_CAP } from "../src/server/moments.js";
 import { captionFigure } from "../src/server/agents.js";
-import { buildFigure, clientBundler } from "../src/server/bundle.js";
+import { buildFigure, clientBundler, drawingResolver } from "../src/server/bundle.js";
 import { overlayFigure } from "../src/node/overlay.js";
 import { kindOf } from "../src/shared/kinds.js";
 
 const temp = () => mkdtempSync(join(tmpdir(), "codapple-figure-"));
 const info = { title: "Harbor", kind: "picture", intention: "At dusk", width: 500, height: 350 };
+
+test("a long-lived editor picks up new helper imports without restarting", async () => {
+  const root = temp();
+  mkdirSync(join(root, "browser"));
+  mkdirSync(join(root, "core"));
+  writeFileSync(join(root, "package.json"), '{"type":"module"}');
+  const entry = join(root, "browser/bundle.ts");
+  const helpers = join(root, "core/helper-modules.ts");
+  writeFileSync(entry, 'import { names } from "../core/helper-modules.js"; export async function bundleEntry() { return names; }');
+  writeFileSync(helpers, 'export const names = "motion";');
+  const { resolver } = drawingResolver(pathToFileURL(entry).href);
+  const first = await resolver();
+  assert.equal(await first.bundleEntry("figure.ts"), "motion");
+  assert.equal(await resolver(), first);
+  writeFileSync(helpers, 'export const names = "motion, movements";');
+  assert.equal(await (await resolver()).bundleEntry("figure.ts"), "motion, movements");
+});
 
 test("both templates and the mock are valid figures, with a browser bundle and a CPU SVG check", async () => {
   const page = await clientBundler({ watch: false, onBuild() {} });
