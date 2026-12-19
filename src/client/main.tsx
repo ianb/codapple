@@ -15,7 +15,7 @@ import { startApp } from "./tea.js";
 import type { Dispatch } from "./tea.js";
 import { makeVoice } from "./voice.js";
 import type { Voice } from "./voice.js";
-import { at } from "./base.js";
+import { at, setTabTitle } from "./base.js";
 
 const KEEP = "codapple:model";
 /**
@@ -149,7 +149,10 @@ const app = startApp<Model, Msg, Effect>({
   update,
   view,
   run,
-  after: keep,
+  after: (m) => {
+    if (m.work) setTabTitle(m.work.info.title, m.connection === "live" && m.work.agent.running);
+    keep(m);
+  },
 });
 
 // For tests and development tools: the live figure, as the time bar and a message see it.

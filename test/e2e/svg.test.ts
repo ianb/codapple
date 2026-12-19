@@ -39,7 +39,16 @@ test("an SVG drawing: blank to start, shown as an image, and redrawn when its ag
   assert.match(readFileSync(join(work, "drawing.svg"), "utf8"), /^<svg xmlns="http:\/\/www.w3.org\/2000\/svg" width="800" height="600" viewBox="0 0 800 600">/);
   const first = await shownSrc(opened);
   assert.match(first ?? "", /drawing\.svg\?v=[0-9a-f]{12}$/);
+  const title = "E2E SVG · codapple";
+  assert.equal(await page.title(), title);
   await drive(page, [{ clickOn: "[data-segment='0']" }, { type: "a red barn" }, { key: "Enter" }]);
+  const firstFrame = await page.waitForFunction((idle) =>
+    /^[🌑🌒🌓🌔🌕🌖🌗🌘] /u.test(document.title) && document.title.endsWith(idle) && document.title,
+    title, { polling: 50, timeout: 10000 });
+  await page.waitForFunction((previous) =>
+    /^[🌑🌒🌓🌔🌕🌖🌗🌘] /u.test(document.title) && document.title !== previous,
+    await firstFrame.jsonValue(), { polling: 50, timeout: 10000 });
+  await page.waitForFunction((expected) => document.title === expected, title, { polling: 50, timeout: 30000 });
   await page.waitForFunction(() => document.querySelector(".chat .message.by-agent") !== null && document.querySelector(".chat .badge") === null, undefined, { timeout: 30000 });
   // done rendered it in Chrome, then committed the agent's SVG edit.
   const log = execFileSync("git", ["log", "--format=%s"], { cwd: work, encoding: "utf8" }).trim().split("\n");

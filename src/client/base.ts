@@ -4,3 +4,27 @@
 export function at(path: string): string {
   return new URL(path.replace(/^\//, ""), new URL(".", location.href)).pathname;
 }
+
+// A tab has one agent. Repeated status updates must not restart its spinner.
+const frames = ["🌑", "🌒", "🌓", "🌔", "🌕", "🌖", "🌗", "🌘"];
+let timer: number | undefined;
+let currentTitle: string | undefined;
+
+export function setTabTitle(title: string, running: boolean): void {
+  if (currentTitle === title && running === (timer !== undefined)) return;
+  currentTitle = title;
+  window.clearInterval(timer);
+  timer = undefined;
+  const label = `${title} · codapple`;
+  if (!running) {
+    document.title = label;
+    return;
+  }
+  let frame = 0;
+  const tick = () => {
+    document.title = `${frames[frame]} ${label}`;
+    frame = (frame + 1) % frames.length;
+  };
+  tick();
+  timer = window.setInterval(tick, 300);
+}

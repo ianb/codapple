@@ -6,6 +6,7 @@ import { render } from "preact";
 import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import "./studio.css";
+import { setTabTitle } from "./base.js";
 import { ModelMenu } from "./model-menu.js";
 import type { AgentEntry } from "../shared/journal.js";
 import { CHAT_THREAD, plainText, threads } from "../shared/journal.js";
@@ -213,11 +214,18 @@ function App(): JSX.Element {
   const [lost, setLost] = useState(false);
   useEffect(() => {
     const source = new EventSource("/studio/events");
+    let title: string | undefined;
     source.onmessage = (e) => {
       setLost(false);
-      setS(JSON.parse(String(e.data)) as StudioState);
+      const next = JSON.parse(String(e.data)) as StudioState;
+      title = next.title;
+      setTabTitle(title, next.agent.running);
+      setS(next);
     };
-    source.onerror = () => setLost(true);
+    source.onerror = () => {
+      if (title !== undefined) setTabTitle(title, false);
+      setLost(true);
+    };
     return () => source.close();
   }, []);
   if (s === null) return <div class="loading">connecting…</div>;
