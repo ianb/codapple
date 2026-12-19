@@ -456,13 +456,13 @@ export function update(m: Model, msg: Msg): Result {
           // The message goes back in the box, unless the person has started another.
           const empty = composerParts(base.composer).every((p) => "text" in p && p.text.trim() === "");
           const back = empty ? { ...base, composer: { ...sent, gen: base.composer.gen + 1 } } : base;
-          return [{ ...back, toast: `message not sent (${text})${empty ? "; it is back in the box" : ""}` }, [clear]];
+          return [{ ...back, toast: `message not sent (${text})${empty ? "; it is back in the box" : ""}` }, empty ? [clear, { type: "focusComposer" }] : [clear]];
         }
         const failed = kind === "transcribe" ? withLiveText(base) : base;
         const toasted = { ...failed, toast: `${kind ?? "request"}: ${text}` };
         // Send was pressed while talking: the live words go instead.
         if (kind === "transcribe" && base.composer.recording?.sendWhenReady === true) {
-          const [sent, fx] = update(toasted, { type: "send" });
+          const [sent, fx] = update(toasted, { type: "send", keepFocus: true });
           return [sent, [clear, ...fx]];
         }
         return [toasted, [clear]];
@@ -476,7 +476,7 @@ export function update(m: Model, msg: Msg): Result {
         case "transcribe": {
           const pressed = base.composer.recording?.sendWhenReady === true;
           const next = transcribed(base, msg.data as TranscribeResult);
-          return pressed ? update(next, { type: "send" }) : [next, [{ type: "focusComposer" }]];
+          return pressed ? update(next, { type: "send", keepFocus: true }) : [next, [{ type: "focusComposer" }]];
         }
         case "at": {
           const d = msg.data as { entries: WorkSnapshot["entries"]; figure: FigureState | null };
