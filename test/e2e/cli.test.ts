@@ -85,6 +85,14 @@ test("the studio's server: state, the person's message, commands, and a drawing'
     const work = (await (await fetch(`${served.url}d/maps/harbor/api/work`)).json()) as { info: { title: string }; studio: string };
     assert.equal(work.info.title, "Harbor");
     assert.equal(work.studio, "Mine");
+    const song = served.url + "d/maps/harbor/assets/sample.mp3";
+    writeFileSync(join(s, "maps/harbor/assets/sample.mp3"), "0123456789");
+    const segment = await fetch(song, { headers: { Range: "bytes=3-6" } });
+    assert.equal(segment.status, 206);
+    assert.equal(segment.headers.get("content-type"), "audio/mpeg");
+    assert.equal(segment.headers.get("content-range"), "bytes 3-6/10");
+    assert.equal(await segment.text(), "3456");
+    assert.equal((await fetch(song, { headers: { Range: "bytes=10-" } })).status, 416);
     assert.equal((await fetch(`${served.url}d/maps/harbor`, { redirect: "manual" })).headers.get("location"), "/d/maps/harbor/");
     assert.equal((await fetch(`${served.url}d/nope/api/work`)).status, 404);
     // Moving an open drawing closes it first; it opens again at its new path.

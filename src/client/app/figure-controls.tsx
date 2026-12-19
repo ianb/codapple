@@ -10,7 +10,7 @@ import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Manifest } from "@ianb/dapple/headless";
 import type { SeenView } from "../../shared/journal.js";
-import { atFront, timeReading } from "../../shared/clock.js";
+import { atFront, clockReading, timeReading } from "../../shared/clock.js";
 import { at } from "../base.js";
 import type { Msg } from "./model.js";
 import { getLive, presetNow, presetOf, savedAs, useFigureInfo, useLive } from "./live.js";
@@ -28,7 +28,11 @@ function toggle(): void {
 }
 
 /** A figure with time has the section from the start (dimmed until the figure runs), so nothing moves when it does. */
-function TimeBar({ status }: { status: string }): JSX.Element {
+function TimeBar({ status, track }: { status: string; track: NonNullable<Manifest["presentation"]>["soundtrack"] }): JSX.Element {
+  const music = useLive((l) => {
+    const audio = l?.handle.soundtrack;
+    return audio && { audio, duration: audio.durationTicks, muted: audio.muted, volume: audio.volume, error: audio.error };
+  }, (a, b) => a?.audio === b?.audio && a?.duration === b?.duration && a?.volume === b?.volume && a?.muted === b?.muted && a?.error === b?.error);
   const read = (l: Live | null): { tick: number; furthest: number; paused: boolean } | null => (l === null || !l.timed || l.handle.seed === undefined ? null : { tick: l.handle.tick, furthest: l.handle.furthestTick, paused: l.handle.paused });
   const live = useLive(read, (a, b) => a?.tick === b?.tick && a?.furthest === b?.furthest && a?.paused === b?.paused);
   // While the thumb is held the track keeps its length, or the thumb would slide from under the pointer as the furthest tick grows.
@@ -61,8 +65,8 @@ function TimeBar({ status }: { status: string }): JSX.Element {
   const seek = (tick: number): void => {
     const from = getLive();
     if (from === null) return;
-    // Dragging pauses; the drawing follows the drag, one seek a frame, of the figure the drag was on.
-    from.handle.setPaused(true);
+    // Keep playing through a song scrub. Ordinary simulations wait at the chosen tick.
+    if (!from.handle.soundtrack) from.handle.setPaused(true);
     cancel();
     want.current = requestAnimationFrame(() => {
       want.current = null;
@@ -70,10 +74,11 @@ function TimeBar({ status }: { status: string }): JSX.Element {
     });
   };
   // Playing at the front, the track ends at now: the thumb rests at its right end and holds still. Paused or behind, the track reaches past the furthest tick, so a drag can play time on.
-  const max = held ?? (atFront(s) ? Math.max(1, s.furthest) : scrubMax(s.furthest));
+  const max = held ?? (music?.duration || (atFront(s) ? Math.max(1, s.furthest) : scrubMax(s.furthest)));
   return (
     <fieldset class="group time-bar" data-time disabled={live === null}>
-      <div class="group-title">Time</div>
+      <div class="group-title">{track ? "Soundtrack" : "Time"}</div>
+      {track && <div class="track-title">{[track.title, track.artist].filter(Boolean).join(" · ")}</div>}
       <div class="row">
       <button class="play" title={s.paused ? "Play (space)" : "Pause (space)"} data-paused={s.paused} onClick={toggle}>
         {s.paused ? "▶ Play" : "❙❙ Pause"}
@@ -89,7 +94,7 @@ function TimeBar({ status }: { status: string }): JSX.Element {
         class="scrub"
         type="range"
         aria-label="Time"
-        title={`Drag to move through time: back through what happened, or past tick ${s.furthest} to play it on with no inputs`}
+        title={track ? "Seek in the song and animation" : `Drag to move through time: back through what happened, or past tick ${s.furthest} to play it on with no inputs`}
         min={0}
         max={max}
         step={1}
@@ -102,11 +107,17 @@ function TimeBar({ status }: { status: string }): JSX.Element {
       />
       {/* Empty while the figure plays at the front; the slot keeps its height. The ticks are in the title and the data. */}
       <span class="clock" data-tick={s.tick} data-furthest={s.furthest} title={`tick ${s.tick}; the furthest reached is ${s.furthest}`}>
-        {timeReading(s)}
+        {music ? clockReading(s.tick) + " / " + (music.duration ? clockReading(music.duration) : "…") : timeReading(s)}
       </span>
+      {music && <div class="row track-volume">
+        <button type="button" aria-pressed={music.muted} onClick={() => { music.audio.muted = !music.muted; }}>{music.muted ? "Unmute" : "Mute"}</button>
+        <input type="range" aria-label="Soundtrack volume" min={0} max={100} value={Math.round(music.volume * 100)}
+          onInput={e => { music.audio.volume = e.currentTarget.valueAsNumber / 100; music.audio.muted = false; }} />
+      </div>}
+      {track?.credit && <details class="track-credit"><summary>Track credits</summary>{track.credit}</details>}
       {/* Asleep until a tick, or at rest: its own line, there whether or not it says anything. */}
-      <span class="line status" role="status" title={status}>
-        {status}
+      <span class="line status" role="status" title={music?.error || status}>
+        {music?.error || status}
       </span>
     </fieldset>
   );
@@ -226,7 +237,7 @@ export function FigureControls({ manifest, version, seen, d }: { manifest: Manif
   const cues = cuesOf(manifest);
   return (
     <div class="figure-controls">
-      {(manifest.accepts?.time ?? "none") !== "none" && <TimeBar status={info.status} />}
+      {(manifest.accepts?.time ?? "none") !== "none" && <TimeBar status={info.status} track={manifest.presentation?.soundtrack} />}
       <Presets manifest={manifest} version={version} seen={seen} d={d} busy={info.busy} />
       {(cues !== "" || manifest.summary === true) && (
         <div class="group figure-info" data-figure-info>

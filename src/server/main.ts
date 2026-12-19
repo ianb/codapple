@@ -7,7 +7,7 @@
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
-import { existsSync, readFileSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
+import { createReadStream, existsSync, realpathSync, readFileSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
 import type { FSWatcher } from "node:fs";
 import { dirname, extname, join, normalize, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
@@ -85,6 +85,8 @@ const TYPES: Record<string, string> = {
   ".webm": "audio/webm",
   ".ogg": "audio/ogg",
   ".wav": "audio/wav",
+  ".mp3": "audio/mpeg",
+  ".m4a": "audio/mp4",
   ".js": "text/javascript",
   ".css": "text/css",
   ".html": "text/html",
@@ -114,6 +116,26 @@ function send(res: ServerResponse, status: number, data: unknown, type = "applic
   const text = typeof data === "string" || Buffer.isBuffer(data) ? data : JSON.stringify(data);
   res.writeHead(status, { "content-type": type, "cache-control": "no-store" });
   res.end(text);
+}
+
+// A media element may request just the bytes around a seek position.
+function sendAudio(req: IncomingMessage, res: ServerResponse, file: string, type: string): void {
+  const size = statSync(file).size;
+  const range = req.headers.range?.match(/^bytes=(\d*)-(\d*)$/);
+  const start = !range ? 0 : range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+  const end = range?.[1] && range[2] ? Math.min(size - 1, Number(range[2])) : size - 1;
+  if (start > end || !Number.isSafeInteger(start)) {
+    res.writeHead(416, { "Content-Range": `bytes */${size}` }).end();
+    return;
+  }
+  res.writeHead(range ? 206 : 200, {
+    "Content-Type": type, "Accept-Ranges": "bytes", "Content-Length": end - start + 1,
+    "Cache-Control": "no-store",
+    ...(range && { "Content-Range": `bytes ${start}-${end}/${size}` }),
+  });
+  const stream = createReadStream(file, { start, end });
+  res.on("close", () => stream.destroy());
+  stream.on("error", () => res.destroy()).pipe(res);
 }
 
 const FAVICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="5" cy="6" r="4" fill="#e6d6a8"/><circle cx="11" cy="10" r="4" fill="#9fc3d6"/></svg>`;
@@ -694,7 +716,12 @@ async function openWork(opts: ServeOptions & { base: string; studio: string | nu
     if (method === "GET" && path.startsWith("/assets/")) {
       const file = normalize(join(dir, decodeURIComponent(path)));
       if (!file.startsWith(join(dir, "assets") + sep) || !existsSync(file)) throw new HttpError(404, "no such asset");
-      return send(res, 200, readFileSync(file), TYPES[extname(file)] ?? "application/octet-stream");
+      const type = TYPES[extname(file)] ?? "application/octet-stream";
+      if (type.startsWith("audio/")) {
+        if (!realpathSync(file).startsWith(join(realpathSync(dir), "assets") + sep)) throw new HttpError(404, "no such asset");
+        return sendAudio(req, res, file, type);
+      }
+      return send(res, 200, readFileSync(file), type);
     }
     if (method === "POST" && path === "/api/message") {
       const post = await json<PostMessage>(req);

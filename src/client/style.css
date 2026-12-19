@@ -258,3 +258,8 @@ button { font: inherit; color: inherit; }
 .state-link::before { content: "▸ "; font-weight: 400; }
 .state-link:hover { background: #d0ebff; }
 .state-link:focus-visible { outline: 2px solid #1c7ed6; outline-offset: 1px; }
+
+.track-title { margin: 2px 4px 4px; font-weight: 600; overflow-wrap: anywhere; }
+.track-volume input { flex: 1; min-width: 0; }
+.track-credit { margin: 4px; overflow-wrap: anywhere; line-height: 1.4; color: var(--muted); }
+.track-credit summary { cursor: pointer; }

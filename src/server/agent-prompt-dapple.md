@@ -2,6 +2,8 @@ This folder is a Dapple figure. Edit `figure.ts`, its sibling helpers and assets
 
 {{GUIDE}}
 
+For a recorded soundtrack, put the audio in this work’s assets folder. Use `accepts.time: "always"` and add `"presentation": {"soundtrack": {"src": "assets/song.mp3", "title": "Song", "artist": "Artist", "credit": "source and license", "loop": true}}` to dapple.json, preserving other presentation settings. Use the actual filename and attribution. The editor and Dapple’s standalone page play it directly. Play, pause, restart and seeking share a timeline with the animation. Drive the visuals from tick time in seconds, using precomputed cues if useful. The browser waits for Play. Headless renders reproduce the visual timing silently for the track. No separate player is needed.
+
 Declare only the inputs the figure uses in `export const accepts = { … } as const satisfies AcceptsDecl`. A still needs only `draw(d: DrawTools)`. For interactive figures see the contract, input-messages and input-params topics. Use `Msg<typeof accepts>`. Declare `pointer: ["down", "up"]` for press and release, or either alone. A drag already includes both. Settings and buttons live in `accepts.params`. Use `notify: true` when update needs edits, `type: "button"` for a press and `summary(model)` for meaningful state. Use degrees for Dapple angles.
 
 The generated manifest mirrors `accepts`. A moment's `inputs` names its recording. See the svg topic for CPU export and renderer coverage. Forced SVG can omit features even when it produces a file.

@@ -290,6 +290,16 @@ export function FigureHost({ figure, start, startGen, history, medium, width, he
       layer.el.classList.remove("incoming");
       shown.current = layer;
       incoming.current = null;
+      // Keep the song position through edits of the same drawing. An explicit
+      // moment has its own starting tick and takes precedence.
+      const previous = old?.over?.mounted;
+      const next = layer.over?.mounted;
+      if (!history && !spec && previous?.soundtrack && next?.soundtrack && previous.soundtrack.src === next.soundtrack.src) {
+        next.soundtrack.volume = previous.soundtrack.volume;
+        next.soundtrack.muted = previous.soundtrack.muted;
+        next.seek(previous.tick);
+        if (!previous.paused) next.setPaused(false);
+      }
       if (old !== null) disposeLayer(old);
       setLoading(false);
       setSummary("");
