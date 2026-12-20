@@ -717,6 +717,11 @@ function focusLine(box: HTMLElement, x: number, y: number): number | undefined {
 function Composer({ m, d }: { m: Model; d: D }): JSX.Element {
   const c = m.composer;
   const rec = c.recording;
+  const segments = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = segments.current;
+    if (rec && el) el.scrollTop = el.scrollHeight;
+  }, [rec?.live.final, rec?.live.interim, rec?.state]);
   const numbers = composerMarkNumbers(m, m.work === null ? 0 : markNumbers(conversation(m.work.entries).messages).size);
   // The caret's place goes in the model, so a mark made next lands there (and a replay knows where it went).
   const caretAt = (index: number): void => {
@@ -728,7 +733,7 @@ function Composer({ m, d }: { m: Model; d: D }): JSX.Element {
   return (
     <div class="composer">
       <References marks={c.marks} numbers={numbers} />
-      <div class="segments" onClick={(e) => {
+      <div class="segments" ref={segments} onClick={(e) => {
         if (e.target !== e.currentTarget) return;
         const index = focusLine(e.currentTarget, e.clientX, e.clientY);
         if (index !== undefined) caretAt(index);

@@ -280,6 +280,28 @@ export function draw(d: DrawTools<typeof accepts>, m: Model) {
   }
 });
 
+test("streaming speech keeps the latest words visible as the composer fills", async () => {
+  const page = opened.page;
+  await page.click("button.mic");
+  try {
+    await page.waitForSelector("button.mic.on");
+    const box = page.locator(".composer .segments");
+    for (const [final, interim] of [["a long phrase ".repeat(60), "first"], ["a long phrase ".repeat(60), "more words ".repeat(60)], ["confirmed ".repeat(200), "last"]]) {
+      await page.evaluate(([final, interim]) => {
+        const app = (window as unknown as { codapple: { dispatch: (msg: unknown) => void } }).codapple;
+        app.dispatch({ type: "voiceLive", final, interim });
+      }, [final, interim]);
+      await settled(page);
+      const { scrollTop, remaining } = await box.evaluate(el => ({
+        scrollTop: el.scrollTop, remaining: el.scrollHeight - el.clientHeight - el.scrollTop,
+      }));
+      assert.ok(scrollTop > 0 && remaining <= 1, JSON.stringify({ scrollTop, remaining }));
+    }
+  } finally {
+    await page.evaluate(() => (window as unknown as { codapple: { dispatch: (msg: unknown) => void } }).codapple.dispatch({ type: "voiceCancel" }));
+  }
+});
+
 test("paste keeps plain text and line breaks at the caret without rich formatting", async () => {
   const page = opened.page;
   const text = page.locator(".composer .seg-text").last();
