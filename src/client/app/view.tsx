@@ -739,7 +739,7 @@ function Composer({ m, d }: { m: Model; d: D }): JSX.Element {
               key={`${c.gen}-${i}`}
               class="seg-text"
               data-segment={i}
-              contentEditable
+              contentEditable="plaintext-only"
               onPaste={(e) => {
                 const files = Array.from(e.clipboardData?.files ?? []).filter(f => f.type.startsWith("image/"));
                 if (!files.length) return;

@@ -280,6 +280,27 @@ export function draw(d: DrawTools<typeof accepts>, m: Model) {
   }
 });
 
+test("paste keeps plain text and line breaks at the caret without rich formatting", async () => {
+  const page = opened.page;
+  const text = page.locator(".composer .seg-text").last();
+  await text.fill("before after");
+  await text.evaluate(el => {
+    const source = document.createElement("div");
+    source.innerHTML = '<b style="color:red">one</b><br><a href="/two">two</a>';
+    document.body.append(source);
+    getSelection()!.selectAllChildren(source);
+    if (!document.execCommand("copy")) throw new Error("Could not copy formatted text");
+    source.remove();
+    el.focus();
+    getSelection()!.collapse(el.firstChild!, 7);
+  });
+  await page.keyboard.press("ControlOrMeta+v");
+  await page.keyboard.type("! ");
+  assert.equal(await text.textContent(), "before one\ntwo! after");
+  assert.equal(await text.locator("b, a, span, [style]").count(), 0);
+  await text.fill("");
+});
+
 test("paste places a numbered image at the caret and sends the reference", async () => {
   const page = opened.page;
   await page.keyboard.press("Escape");
